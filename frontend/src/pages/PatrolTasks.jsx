@@ -339,7 +339,7 @@ export default function PatrolTasks() {
     finally { setCreating(false) }
   }
 
-  const trackLen = (task) => task.gps_track?.length || 0
+  const trackLen = (task) => task.gps_track_count ?? task.gps_track?.length ?? 0
 
   return (
     <div className="patrol-page">

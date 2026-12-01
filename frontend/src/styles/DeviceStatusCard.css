@@ -37,4 +37,11 @@
 .device-details { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3px; margin-top: 7px; }
 .device-details span { min-width: 0; display: flex; flex-direction: column; color: #476c81; font-size: 8px; }
 .device-details b { overflow: hidden; margin-top: 2px; color: #8db9ce; font-size: 9px; font-weight: 500; text-overflow: ellipsis; white-space: nowrap; }
+.device-details.with-power { grid-template-columns: repeat(3, 1fr) auto; }
+.device-details .device-power-cell { align-items: flex-end; }
+.device-power-cell small { margin-top: 1px; color: #5d7f92; font-size: 7px; white-space: nowrap; }
+.device-power-btn { display: inline-flex; align-items: center; gap: 3px; margin-top: 2px; padding: 1px 6px; font-size: 9px; line-height: 14px; white-space: nowrap; border: 1px solid rgba(100, 129, 145, .34); color: #6f8a99; cursor: not-allowed; user-select: none; }
+.device-power-btn i { font-style: normal; font-size: 10px; }
+.device-power-btn.armed { color: #ff8a98; border-color: rgba(255, 83, 107, .5); background: rgba(150, 20, 40, .16); cursor: pointer; }
+.device-power-btn.armed:hover, .device-power-btn.armed:focus-visible { color: #ffd0d6; border-color: #ff536b; background: rgba(190, 30, 55, .3); box-shadow: 0 0 8px rgba(255, 83, 107, .3); outline: none; }
 

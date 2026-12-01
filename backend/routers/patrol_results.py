@@ -270,6 +270,19 @@ async def list_patrol_results(
             continue
         device_name = _device_name(path)
         captured_at = _captured_at(path)
+        recording_metadata = {}
+        if item_type == "video" and path.parent.name == "camera_videos":
+            try:
+                payload = json.loads(path.with_suffix(".json").read_text(encoding="utf-8"))
+                if isinstance(payload, dict):
+                    recording_metadata = {key: payload.get(key) for key in (
+                        "device_id", "view", "duration", "task_id", "task_name",
+                    )}
+                    if isinstance(payload.get("device_name"), str):
+                        device_name = payload["device_name"]
+                    captured_at = _parse_datetime(payload.get("captured_at"), captured_at)
+            except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+                pass
         items.append({
             "id": f"media:{relative_path}",
             "name": path.name,
@@ -279,6 +292,7 @@ async def list_patrol_results(
             "source": path.parent.relative_to(DATA_DIR).as_posix(),
             "size": path.stat().st_size,
             "captured_at": captured_at.isoformat(),
+            **recording_metadata,
         })
 
     items.extend(_load_track_results(db))
@@ -295,6 +309,7 @@ async def list_patrol_results(
                 str(item.get("device_name", "")),
                 str(item.get("source", "")),
                 str(item.get("summary", "")),
+                str(item.get("task_name") or ""),
                 " ".join(item.get("labels", [])),
             ]).casefold()
         ]

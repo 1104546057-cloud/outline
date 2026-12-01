@@ -1,0 +1,22 @@
+# Historical file copies: use Git for source version history.
+*.bak*
+*.backup*
+*.before-*
+*.orig
+*.rej
+*.old
+*~
+
+# Actual vehicle configuration; commit examples instead.
+/iot_client.conf
+
+/robot_control.conf
+/camera.conf
+/rtk.conf
+/gun-camera.conf
+/dai-control.conf
+
+# Ignore any obsolete local environment files.
+/*.env
+
+/joystick.conf

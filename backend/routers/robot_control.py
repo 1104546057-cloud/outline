@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from database import get_db
 from models import User
-from schemas import RobotControlCmdVel, RobotControlStop, RobotControlSend
+from schemas import RobotControlCmdVel, RobotControlStop, RobotControlSend, RobotControlPowerOff
 from auth import get_current_user
 from robot_tcp import (
     send_robot_control_message,
@@ -71,7 +71,7 @@ async def robot_control_cmd_vel(
     
     print(f"[{datetime.now()}] [HTTP REQ] POST /api/robot-control/cmd_vel Body: {cmd.dict()}", flush=True)
     device = require_device(cmd.robotId, db)
-    linear_limit = ROBOT_CONTROL_RTK_SURVEY_MAX_LINEAR if cmd.profile == "rtk_survey" else ROBOT_CONTROL_MAX_LINEAR
+    linear_limit = max(ROBOT_CONTROL_RTK_SURVEY_MAX_LINEAR, ROBOT_CONTROL_MAX_LINEAR, 1.0)
     linear = normalize_control_value(cmd.linear, linear_limit, "linear")
     angular = normalize_control_value(cmd.angular, ROBOT_CONTROL_MAX_ANGULAR, "angular")
     response = await send_robot_control_message(
@@ -122,6 +122,35 @@ async def robot_control_stop(
     return {"ok": bool(response.get("ok")), "target": {"deviceId": cmd.robotId, "transport": "websocket"}, "response": response}
 
 
+@router.post("/power_off")
+async def robot_control_power_off(
+    cmd: RobotControlPowerOff,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """远程关机（需登录）。关机后只能在现场手动开机。"""
+    if cmd.robotId is None:
+        raise HTTPException(status_code=422, detail="请选择一个设备")
+
+    device = require_device(cmd.robotId, db)
+    if cmd.confirmName.strip() != device.name:
+        raise HTTPException(status_code=422, detail="确认名称与设备名称不一致，已取消关机")
+
+    from routers.camera import _recording_sessions, _recording_starting
+    if cmd.robotId in _recording_sessions or cmd.robotId in _recording_starting:
+        raise HTTPException(status_code=409, detail="该设备正在录像，请先停止并保存录像再关机")
+
+    print(f"[{datetime.now()}] [HTTP REQ] POST /api/robot-control/power_off robotId={cmd.robotId} user={current_user.username}", flush=True)
+    response = await send_robot_control_message(cmd.robotId, {"type": "power_off", "confirm": "POWER_OFF"}, "ack")
+    print(f"[{datetime.now()}] [HTTP RES] /api/robot-control/power_off -> {response}", flush=True)
+
+    return {
+        "ok": bool(response.get("ok")),
+        "target": {"deviceId": cmd.robotId, "transport": "websocket"},
+        "powerOffIn": response.get("power_off_in"),
+    }
+
+
 @router.post("/send")
 async def robot_control_send(
     cmd: RobotControlSend,
@@ -148,6 +177,8 @@ async def robot_control_send(
     
     # 根据 type 决定期望的响应类型
     msg_type = payload.get("type", "")
+    if msg_type == "power_off":
+        raise HTTPException(status_code=403, detail="关机请使用首页设备卡片上的关机按钮")
     expected = "pong" if msg_type == "ping" else "ack"
     
     device = require_device(cmd.robotId, db)

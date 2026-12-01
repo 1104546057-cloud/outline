@@ -1,7 +1,11 @@
 import sys
+import ast
+import asyncio
+import json
 import threading
 import time
 import unittest
+from unittest import mock
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -99,11 +103,45 @@ class InferenceControlTests(unittest.TestCase):
 
 
 class HeartbeatContractTests(unittest.TestCase):
+    def run_control_command(self, command, failure=False):
+        source = ast.parse((Path(__file__).resolve().parents[1] / "robot_control_server.py").read_text(encoding="utf-8"))
+        function = next(n for n in source.body if isinstance(n, ast.AsyncFunctionDef) and n.name=='control_session')
+        websocket = mock.Mock()
+        websocket.recv = mock.AsyncMock(return_value=json.dumps({'type':'command','id':1,'command':command}))
+        websocket.send = mock.AsyncMock()
+        connection = mock.MagicMock()
+        connection.__aenter__ = mock.AsyncMock(return_value=websocket)
+        connection.__aexit__ = mock.AsyncMock(return_value=False)
+        worker_threads = []
+        def execute(_command):
+            worker_threads.append(threading.get_ident())
+            if failure:
+                raise RuntimeError('simulated command failure')
+            return {'ok':True}
+        stop = mock.Mock()
+        namespace = {'asyncio':asyncio, 'json':json, 'time':mock.Mock(time=lambda:0),
+                     'websockets':mock.Mock(connect=mock.Mock(return_value=connection)),
+                     'rospy':mock.Mock(is_shutdown=mock.Mock(side_effect=[False,True])),
+                     'log':mock.Mock(), 'execute_command':execute, 'hard_stop':stop,
+                     'WEBSOCKET_OPEN_TIMEOUT_SEC':5, 'WEBSOCKET_PING_INTERVAL_SEC':5,
+                     'WEBSOCKET_PING_TIMEOUT_SEC':5}
+        exec(compile(ast.Module(body=[function],type_ignores=[]),'<control session>','exec'),namespace)
+        asyncio.run(namespace['control_session']('wss://example.test','dummy-token'))
+        return worker_threads,stop,json.loads(websocket.send.call_args.args[0])
+
     def test_control_commands_run_in_executor(self):
-        source = (Path(__file__).resolve().parents[1] / "robot_control_server.py").read_text(encoding="utf-8")
-        self.assertIn("run_in_executor(None, execute_command", source)
-        self.assertIn("recognition_control", source)
-        self.assertIn('if command.get("type") not in {"recognition_control", "recognition_status", "ping"}:', source)
+        workers,stop,result=self.run_control_command({'type':'recognition_status'})
+        self.assertNotEqual(workers[0],threading.get_ident())
+        self.assertTrue(result['ok'])
+        self.assertEqual(stop.call_count,1)  # Session teardown always stops motion.
+
+    def test_non_motion_errors_do_not_add_an_emergency_stop(self):
+        for kind in ('recognition_control','recognition_status','ping',
+                     'webrtc_depth_start','webrtc_depth_answer','webrtc_depth_stop','move'):
+            with self.subTest(kind=kind):
+                _,stop,result=self.run_control_command({'type':kind},failure=True)
+                self.assertFalse(result['ok'])
+                self.assertEqual(stop.call_count,2 if kind=='move' else 1)
 
     def test_stop_keeps_video_preserved_and_pid_zero(self):
         service = DaiServiceGuard()

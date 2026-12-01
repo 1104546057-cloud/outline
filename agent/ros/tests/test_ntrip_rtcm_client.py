@@ -68,19 +68,17 @@ class NtripRtcmClientTests(unittest.TestCase):
         self.assertIsNotNone(latest.fresh(15.0, now=114.9))
         self.assertIsNone(latest.fresh(15.0, now=115.1))
 
-    def test_config_requires_vehicle_only_credentials(self):
-        env = {
-            "DWC_RTK_CORRECTION_MODE": "ntrip_client",
-            "DWC_RTK_NTRIP_HOST": "rtk.ntrip.qxwz.com",
-            "DWC_RTK_NTRIP_PORT": "8002",
-            "DWC_RTK_NTRIP_MOUNTPOINT": "AUTO",
-            "DWC_RTK_NTRIP_USERNAME": "account",
-            "DWC_RTK_NTRIP_PASSWORD": "secret",
-        }
-        with patch.dict(os.environ, env, clear=True):
-            config = NtripConfig.from_env()
+    def test_config_reads_file_and_ignores_process_environment(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = pathlib.Path(directory) / 'rtk.conf'
+            path.write_text('[rtk]\ncorrection_mode=ntrip_client\nntrip_host=rtk.example.test\n'
+                            'ntrip_port=8002\nntrip_mountpoint=AUTO\n'
+                            'ntrip_username=account\nntrip_password=secret\n')
+            with patch.dict(os.environ, {'DWC_RTK_NTRIP_HOST': 'wrong.example.test'}, clear=True):
+                config = NtripConfig.from_file(path)
         self.assertEqual(config.serial_device, "/dev/wheeltec_gnss")
         self.assertEqual(config.mountpoint, "AUTO")
+        self.assertEqual(config.host, 'rtk.example.test')
 
     def test_status_file_never_contains_credentials(self):
         with tempfile.TemporaryDirectory() as directory:

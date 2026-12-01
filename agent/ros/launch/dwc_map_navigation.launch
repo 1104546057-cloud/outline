@@ -1,0 +1,13 @@
+<launch>
+  <arg name="map_file" />
+  <!-- Keep map navigation behind the same upper-computer control gate. -->
+  <group>
+    <remap from="cmd_vel" to="/dwc/map_cmd_vel" />
+    <include file="$(find turn_on_wheeltec_robot)/launch/navigation.launch">
+      <arg name="map_file" value="$(arg map_file)" />
+      <arg name="start_base" value="false" />
+      <arg name="start_lidar_driver" value="false" />
+      <arg name="start_scan_converter" value="false" />
+    </include>
+  </group>
+</launch>

@@ -46,7 +46,6 @@ async def iot_telemetry(
     # 解析上报数据
     try:
         payload = await request.json()
-        print(f"[{datetime.now()}] /api/iot/ request body: {payload}")
     except Exception:
         raise HTTPException(status_code=422, detail="请求体必须是合法的 JSON")
 

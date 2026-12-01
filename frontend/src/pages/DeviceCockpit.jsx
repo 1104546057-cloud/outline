@@ -118,8 +118,13 @@ export default function DeviceCockpit() {
 
   useEffect(() => {
     fetchCockpitData()
-    const timer = setInterval(fetchCockpitData, 5000)
-    return () => clearInterval(timer)
+    const timer = setInterval(fetchCockpitData, 8000)
+    const handleVisibility = () => { if (document.visibilityState === 'visible') fetchCockpitData() }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
   }, [fetchCockpitData])
 
   useEffect(() => {
@@ -292,14 +297,11 @@ export default function DeviceCockpit() {
           <CockpitPanel title="设备状态" code="DEVICE STATUS" meta={device.status === 'online' ? '实时' : '离线'} className="cockpit-device-panel">
             <DeviceStatusCard device={device} selected />
           </CockpitPanel>
-          <CockpitPanel title="摄像头画面" code="CAMERA" meta="01">
-            <CameraFeed device={device} label="可见光摄像头" view="color" refreshKey={cameraRefreshKey} />
-          </CockpitPanel>
           <CockpitPanel title="双目深度图" code="DEPTH" meta="02">
-            <CameraFeed device={device} label="双目深度图" view="depth" refreshKey={cameraRefreshKey} />
+            <CameraFeed device={device} label="双目深度图" view="depth" refreshKey={cameraRefreshKey} lowLatency />
           </CockpitPanel>
           <CockpitPanel title="激光雷达" code="LIDAR" meta="03">
-            <CameraFeed device={device} label="C16 16线点云" view="lidar" refreshKey={cameraRefreshKey} />
+            <CameraFeed device={device} label="C16 16线点云" view="lidar" refreshKey={cameraRefreshKey} lowLatency />
           </CockpitPanel>
           <CockpitPanel title="巡逻路线" code="PATROL ROUTE" meta={runningTask ? '执行中' : '实时定位'} className="cockpit-map-panel">
             <DeviceCockpitMap device={device} task={runningTask} />
@@ -312,7 +314,7 @@ export default function DeviceCockpit() {
 
         <section className="cockpit-right-column">
           <CockpitPanel title={`${device.name} 主摄像头`} code="PRIMARY CAMERA STREAM" meta={mainCameraStatus === 'streaming' ? 'LIVE' : 'MONITORING'} className="cockpit-main-video-panel">
-            <CameraFeed device={device} label="主摄像头" view="color" large refreshKey={cameraRefreshKey} onStatusChange={setMainCameraStatus} />
+            <CameraFeed device={device} label="主摄像头" view="color" large refreshKey={cameraRefreshKey} lowLatency onStatusChange={setMainCameraStatus} />
             <div className="cockpit-video-tools">
               <button type="button" onClick={() => setCameraRefreshKey(key => key + 1)}>重新连接</button>
               <button type="button" onClick={captureSnapshot} disabled={mainCameraStatus !== 'streaming'}>截图保存</button>

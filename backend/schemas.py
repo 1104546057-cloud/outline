@@ -118,6 +118,12 @@ class RobotControlStop(BaseModel):
     robotId: Optional[int] = None
 
 
+class RobotControlPowerOff(BaseModel):
+    """远程关机请求体，confirmName 必须与设备名称一致"""
+    robotId: Optional[int] = None
+    confirmName: str = ""
+
+
 class RobotControlSend(BaseModel):
     """发送自定义 TCP 指令请求体"""
     robotId: Optional[int] = None

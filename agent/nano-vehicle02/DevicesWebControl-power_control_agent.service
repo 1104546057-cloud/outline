@@ -1,0 +1,17 @@
+[Unit]
+Description=DevicesWebControl Power Control Agent (remote shutdown)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=nano
+Group=nano
+WorkingDirectory=/home/nano/Dong/DevicesWebControl
+ExecStart=/usr/bin/python3 /home/nano/Dong/DevicesWebControl/power_control_agent.py --config /home/nano/Dong/DevicesWebControl/iot_client.conf
+Restart=always
+RestartSec=3
+Environment=PYTHONUNBUFFERED=1
+
+[Install]
+WantedBy=multi-user.target

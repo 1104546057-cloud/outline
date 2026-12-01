@@ -38,7 +38,42 @@ function MetricBar({ label, value, tone = 'cyan' }) {
   )
 }
 
-export default function DeviceStatusCard({ device, selected = false, onClick, onDoubleClick, className = '' }) {
+function PowerControl({ device, poweringOff, onPowerOff }) {
+  const canPowerOff = device.control_connected && !poweringOff
+  const label = poweringOff ? '关机中…' : device.control_connected ? '关机' : '已关机'
+  const title = poweringOff
+    ? '关机指令已发送'
+    : device.control_connected ? '远程关机（需二次确认）' : '车辆未连接，需在现场按电源键开机'
+  const trigger = event => {
+    event.stopPropagation()
+    if (canPowerOff) onPowerOff(device)
+  }
+  return (
+    <span className="device-power-cell">
+      电源
+      <span
+        role="button"
+        tabIndex={canPowerOff ? 0 : -1}
+        aria-disabled={!canPowerOff}
+        title={title}
+        className={`device-power-btn ${canPowerOff ? 'armed' : 'idle'}`}
+        onClick={trigger}
+        onDoubleClick={event => event.stopPropagation()}
+        onKeyDown={event => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault()
+            trigger(event)
+          }
+        }}
+      >
+        <i>⏻</i>{label}
+      </span>
+      {!device.control_connected && !poweringOff && <small>需现场开机</small>}
+    </span>
+  )
+}
+
+export default function DeviceStatusCard({ device, selected = false, onClick, onDoubleClick, onPowerOff, poweringOff = false, className = '' }) {
   const info = getTypeInfo(device.type)
   return (
     <button
@@ -59,10 +94,11 @@ export default function DeviceStatusCard({ device, selected = false, onClick, on
         <MetricBar label="电量" value={device.battery} tone={device.battery != null && device.battery < 25 ? 'red' : 'cyan'} />
         <MetricBar label="信号" value={device.signal} tone="blue" />
       </div>
-      <div className="device-details">
+      <div className={`device-details${onPowerOff ? ' with-power' : ''}`}>
         <span>健康度 <b>{device.health ?? '--'}%</b></span>
         <span>速度 <b>{device.speed || '0 m/s'}</b></span>
         <span>上报 <b>{formatLastSeen(device.last_seen)}</b></span>
+        {onPowerOff && <PowerControl device={device} poweringOff={poweringOff} onPowerOff={onPowerOff} />}
       </div>
     </button>
   )

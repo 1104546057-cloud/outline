@@ -1,0 +1,16 @@
+[Unit]
+Description=DevicesWebControl ROS Gemini Camera and C16 Lidar Stream
+After=network-online.target turn_on_wheeltec_robot.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=wheeltec
+Group=video
+ExecStart=/home/wheeltec/Dong/DevicesWebControl/start_camera.sh
+Environment="ROS_MASTER_URI=http://localhost:11311"
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

@@ -3,12 +3,13 @@
 
 The client receives RTCM3 corrections over the vehicle's existing network and
 writes them to the already-open G70 USB tty without changing its termios state.
-Credentials are read only from the process environment and are never logged.
+Credentials are read directly from rtk.conf and are never logged.
 """
 
 from __future__ import annotations
 
 import base64
+import argparse
 import errno
 import json
 import logging
@@ -21,16 +22,10 @@ import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
+from configparser import ConfigParser
 
 
 log = logging.getLogger("ntrip_rtcm_client")
-
-
-def _required_env(name: str) -> str:
-    value = os.environ.get(name, "").strip()
-    if not value or value == "replace_me":
-        raise ValueError("缺少必要环境变量: {}".format(name))
-    return value
 
 
 @dataclass(frozen=True)
@@ -48,37 +43,42 @@ class NtripConfig:
     status_file: str = "/tmp/devices_web_control_ntrip_status.json"
 
     @classmethod
-    def from_env(cls) -> "NtripConfig":
-        mode = os.environ.get("DWC_RTK_CORRECTION_MODE", "ntrip_client").strip()
+    def from_file(cls, path=None) -> "NtripConfig":
+        config_path = Path(path) if path else Path(__file__).resolve().parent / 'rtk.conf'
+        settings = ConfigParser(interpolation=None)
+        with config_path.open(encoding='utf-8') as config_file:
+            settings.read_file(config_file)
+        for key in ('ntrip_host', 'ntrip_port', 'ntrip_mountpoint', 'ntrip_username', 'ntrip_password'):
+            value = settings.get('rtk', key, fallback='').strip()
+            if not value or value.lower().startswith(('replace_', 'your_')):
+                raise ValueError('Missing configuration field [rtk] ' + key)
+        mode = settings.get('rtk', 'correction_mode', fallback='ntrip_client').strip()
         if mode != "ntrip_client":
-            raise ValueError("DWC_RTK_CORRECTION_MODE 必须为 ntrip_client")
-        host = _required_env("DWC_RTK_NTRIP_HOST")
+            raise ValueError("rtk.conf correction_mode 必须为 ntrip_client")
+        host = settings.get('rtk', 'ntrip_host', fallback=None)
         if any(char in host for char in "/\\\r\n\t "):
             raise ValueError("NTRIP 主机名格式无效")
-        mountpoint = _required_env("DWC_RTK_NTRIP_MOUNTPOINT").strip("/")
+        mountpoint = settings.get('rtk', 'ntrip_mountpoint', fallback=None).strip("/")
         if not mountpoint or any(char in mountpoint for char in "\r\n\t "):
             raise ValueError("NTRIP 挂载点格式无效")
-        port = int(_required_env("DWC_RTK_NTRIP_PORT"))
+        port = int(settings.get('rtk', 'ntrip_port', fallback=None))
         if not 1 <= port <= 65535:
             raise ValueError("NTRIP 端口超出范围")
-        serial_device = os.environ.get("DWC_RTK_SERIAL_DEVICE", "/dev/wheeltec_gnss").strip()
+        serial_device = settings.get('rtk', 'serial_device', fallback='/dev/wheeltec_gnss').strip()
         if not serial_device.startswith("/dev/"):
             raise ValueError("G70 串口必须位于 /dev 下")
         return cls(
             host=host,
             port=port,
             mountpoint=mountpoint,
-            username=_required_env("DWC_RTK_NTRIP_USERNAME"),
-            password=_required_env("DWC_RTK_NTRIP_PASSWORD"),
+            username=settings.get('rtk', 'ntrip_username', fallback=None),
+            password=settings.get('rtk', 'ntrip_password', fallback=None),
             serial_device=serial_device,
-            gga_topic=os.environ.get("DWC_RTK_NTRIP_GGA_TOPIC", "/gps/nmea_sentence").strip(),
-            gga_send_interval_sec=float(os.environ.get("DWC_RTK_NTRIP_GGA_INTERVAL_SEC", "5")),
-            gga_stale_sec=float(os.environ.get("DWC_RTK_NTRIP_GGA_STALE_SEC", "15")),
-            connect_timeout_sec=float(os.environ.get("DWC_RTK_NTRIP_CONNECT_TIMEOUT_SEC", "12")),
-            status_file=os.environ.get(
-                "DWC_RTK_NTRIP_STATUS_FILE",
-                "/tmp/devices_web_control_ntrip_status.json",
-            ).strip(),
+            gga_topic=settings.get('rtk', 'ntrip_gga_topic', fallback='/gps/nmea_sentence').strip(),
+            gga_send_interval_sec=float(settings.get('rtk', 'ntrip_gga_interval_sec', fallback='5')),
+            gga_stale_sec=float(settings.get('rtk', 'ntrip_gga_stale_sec', fallback='15')),
+            connect_timeout_sec=float(settings.get('rtk', 'ntrip_connect_timeout_sec', fallback='12')),
+            status_file=settings.get('rtk', 'ntrip_status_file', fallback='/tmp/devices_web_control_ntrip_status.json').strip(),
         )
 
 
@@ -336,7 +336,9 @@ def main() -> int:
         format="%(asctime)s [%(levelname)s] %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
-    config = NtripConfig.from_env()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=Path(__file__).resolve().parent / 'rtk.conf')
+    config = NtripConfig.from_file(parser.parse_args().config)
     import rospy
     from nmea_msgs.msg import Sentence
 

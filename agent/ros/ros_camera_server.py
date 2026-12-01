@@ -2,6 +2,8 @@
 """Expose Gemini camera frames and a rendered ROS lidar view as HTTP streams."""
 
 import argparse
+from configparser import ConfigParser
+from pathlib import Path
 import base64
 import json
 import math
@@ -590,7 +592,7 @@ class NativeMjpegCapture:
 
 
 class RtspCapture:
-    """Decode the dedicated H.265 gun camera with Jetson's GStreamer stack."""
+    """Decode the H.264 or H.265 gun camera with Jetson's GStreamer stack."""
 
     def __init__(
         self,
@@ -600,9 +602,13 @@ class RtspCapture:
         max_fps: float,
         width: int = 0,
         height: int = 0,
+        codec: str = "h265",
     ) -> None:
         self.store = store
         self.url = url
+        self.codec = codec.lower()
+        if self.codec not in ("h264", "h265"):
+            raise ValueError("Gun camera codec must be h264 or h265")
         self.jpeg_quality = jpeg_quality
         self.frame_interval = 1.0 / max_fps
         self.width = width
@@ -637,7 +643,7 @@ class RtspCapture:
                 )
                 pipeline = Gst.parse_launch(
                     f'rtspsrc location="{escaped_url}" protocols=tcp latency=100 ! '
-                    "rtph265depay ! h265parse ! nvv4l2decoder ! nvvidconv ! "
+                    f"rtp{self.codec}depay ! {self.codec}parse ! nvv4l2decoder ! nvvidconv ! "
                     f"{scale_caps} ! videoconvert ! video/x-raw,format=BGR ! "
                     "appsink name=gun_sink sync=false drop=true max-buffers=1"
                 )
@@ -662,7 +668,7 @@ class RtspCapture:
                         continue
 
                     now = time.monotonic()
-                    if now - last_frame_at < self.frame_interval:
+                    if now - last_frame_at < self.frame_interval * 0.8:
                         continue
                     caps = sample.get_caps().get_structure(0)
                     width = caps.get_value("width")
@@ -1022,7 +1028,7 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
                 frame, version = self.server.store.wait_for_update(kind, version, timeout=1.0)
                 if frame is None:
                     continue
-                remaining = self.server.stream_interval - (time.monotonic() - last_sent)
+                remaining = (self.server.stream_interval * 0.8) - (time.monotonic() - last_sent)
                 if remaining > 0:
                     self.server.stop_event.wait(remaining)
                     if self.server.stop_event.is_set() or rospy.is_shutdown():
@@ -1041,55 +1047,62 @@ class CameraRequestHandler(BaseHTTPRequestHandler):
 
 
 def parse_args() -> argparse.Namespace:
+    config_dir = Path(__file__).resolve().parent
+    CAMERA_CONFIG = ConfigParser(interpolation=None)
+    with (config_dir / "camera.conf").open(encoding="utf-8") as config_file:
+        CAMERA_CONFIG.read_file(config_file)
+    GUN_CAMERA_CONFIG = ConfigParser(interpolation=None)
+    with (config_dir / "gun-camera.conf").open(encoding="utf-8") as config_file:
+        GUN_CAMERA_CONFIG.read_file(config_file)
     parser = argparse.ArgumentParser(description="Gemini camera and C16 lidar HTTP server")
-    parser.add_argument("--host", default="127.0.0.1")
-    parser.add_argument("--port", type=int, default=8080)
-    parser.add_argument("--camera-device", default="/dev/Astra_Gemini")
-    parser.add_argument("--camera-width", type=int, default=640)
-    parser.add_argument("--camera-height", type=int, default=480)
-    parser.add_argument("--camera-fps", type=int, default=30)
-    parser.add_argument("--camera-frame-id", default="camera_color_optical_frame")
-    parser.add_argument("--rgb-compressed-topic", default="/camera/rgb/image_raw/compressed")
-    parser.add_argument("--depth-topic", default="/camera/depth/image_raw")
-    parser.add_argument("--jpeg-quality", type=int, default=82)
-    parser.add_argument("--depth-max-fps", type=float, default=30.0)
-    parser.add_argument("--stream-fps", type=float, default=30.0)
-    parser.add_argument("--depth-near-m", type=float, default=0.3)
-    parser.add_argument("--depth-far-m", type=float, default=4.0)
-    parser.add_argument("--lidar-topic", default="/point_cloud_raw")
-    parser.add_argument("--lidar-max-fps", type=float, default=10.0)
-    parser.add_argument("--lidar-width", type=int, default=640)
-    parser.add_argument("--lidar-height", type=int, default=480)
-    parser.add_argument("--lidar-range-m", type=float, default=20.0)
-    parser.add_argument("--lidar-min-height-m", type=float, default=-2.5)
-    parser.add_argument("--lidar-max-height-m", type=float, default=3.0)
-    parser.add_argument("--gun-camera-max-fps", type=float, default=10.0)
-    parser.add_argument("--gun-width", type=int, default=0)
-    parser.add_argument("--gun-height", type=int, default=0)
-    parser.add_argument("--gun-jpeg-quality", type=int, default=0)
+    parser.add_argument("--host", default=CAMERA_CONFIG.get('camera', 'host', fallback='127.0.0.1'))
+    parser.add_argument("--port", type=int, default=int(CAMERA_CONFIG.get('camera', 'port', fallback='8080')))
+    parser.add_argument("--camera-device", default=CAMERA_CONFIG.get('camera', 'camera_device', fallback='/dev/Astra_Gemini'))
+    parser.add_argument("--camera-width", type=int, default=int(CAMERA_CONFIG.get('camera', 'camera_width', fallback='640')))
+    parser.add_argument("--camera-height", type=int, default=int(CAMERA_CONFIG.get('camera', 'camera_height', fallback='480')))
+    parser.add_argument("--camera-fps", type=int, default=int(CAMERA_CONFIG.get('camera', 'camera_fps', fallback='30')))
+    parser.add_argument("--camera-frame-id", default=CAMERA_CONFIG.get('camera', 'camera_frame_id', fallback='camera_color_optical_frame'))
+    parser.add_argument("--rgb-compressed-topic", default=CAMERA_CONFIG.get('camera', 'rgb_compressed_topic', fallback='/camera/rgb/image_raw/compressed'))
+    parser.add_argument("--depth-topic", default=CAMERA_CONFIG.get('camera', 'depth_topic', fallback='/camera/depth/image_raw'))
+    parser.add_argument("--jpeg-quality", type=int, default=int(CAMERA_CONFIG.get('camera', 'jpeg_quality', fallback='82')))
+    parser.add_argument("--depth-max-fps", type=float, default=float(CAMERA_CONFIG.get('camera', 'depth_max_fps', fallback='30.0')))
+    parser.add_argument("--stream-fps", type=float, default=float(CAMERA_CONFIG.get('camera', 'stream_fps', fallback='30.0')))
+    parser.add_argument("--depth-near-m", type=float, default=float(CAMERA_CONFIG.get('camera', 'depth_near_m', fallback='0.3')))
+    parser.add_argument("--depth-far-m", type=float, default=float(CAMERA_CONFIG.get('camera', 'depth_far_m', fallback='4.0')))
+    parser.add_argument("--lidar-topic", default=CAMERA_CONFIG.get('camera', 'lidar_topic', fallback='/point_cloud_raw'))
+    parser.add_argument("--lidar-max-fps", type=float, default=float(CAMERA_CONFIG.get('camera', 'lidar_max_fps', fallback='10.0')))
+    parser.add_argument("--lidar-width", type=int, default=int(CAMERA_CONFIG.get('camera', 'lidar_width', fallback='640')))
+    parser.add_argument("--lidar-height", type=int, default=int(CAMERA_CONFIG.get('camera', 'lidar_height', fallback='480')))
+    parser.add_argument("--lidar-range-m", type=float, default=float(CAMERA_CONFIG.get('camera', 'lidar_range_m', fallback='20.0')))
+    parser.add_argument("--lidar-min-height-m", type=float, default=float(CAMERA_CONFIG.get('camera', 'lidar_min_height_m', fallback='-2.5')))
+    parser.add_argument("--lidar-max-height-m", type=float, default=float(CAMERA_CONFIG.get('camera', 'lidar_max_height_m', fallback='3.0')))
+    parser.add_argument("--gun-camera-max-fps", type=float, default=float(GUN_CAMERA_CONFIG.get('gun_camera', 'max_fps', fallback='10.0')))
+    parser.add_argument("--gun-width", type=int, default=int(GUN_CAMERA_CONFIG.get('gun_camera', 'width', fallback='0')))
+    parser.add_argument("--gun-height", type=int, default=int(GUN_CAMERA_CONFIG.get('gun_camera', 'height', fallback='0')))
+    parser.add_argument("--gun-jpeg-quality", type=int, default=int(GUN_CAMERA_CONFIG.get('gun_camera', 'jpeg_quality', fallback='0')))
     parser.add_argument(
         "--remote-detect-url",
-        default=os.environ.get("VEHICLE_REMOTE_DETECT_URL", "http://10.139.91.78:9100/detect"),
+        default=CAMERA_CONFIG.get('camera', 'remote_detect_url', fallback='http://10.139.91.78:9100/detect'),
     )
     parser.add_argument(
         "--remote-detect-width",
         type=int,
-        default=int(os.environ.get("VEHICLE_REMOTE_DETECT_WIDTH", "640")),
+        default=int(CAMERA_CONFIG.get('camera', 'remote_detect_width', fallback='640')),
     )
     parser.add_argument(
         "--remote-detect-jpeg-quality",
         type=int,
-        default=int(os.environ.get("VEHICLE_REMOTE_DETECT_JPEG_QUALITY", "80")),
+        default=int(CAMERA_CONFIG.get('camera', 'remote_detect_jpeg_quality', fallback='80')),
     )
     parser.add_argument(
         "--remote-detect-timeout",
         type=float,
-        default=float(os.environ.get("VEHICLE_REMOTE_DETECT_TIMEOUT", "8")),
+        default=float(CAMERA_CONFIG.get('camera', 'remote_detect_timeout', fallback='8')),
     )
     parser.add_argument(
         "--remote-detect-interval",
         type=float,
-        default=float(os.environ.get("VEHICLE_REMOTE_DETECT_INTERVAL", "1")),
+        default=float(CAMERA_CONFIG.get('camera', 'remote_detect_interval', fallback='1')),
     )
     return parser.parse_args(rospy.myargv(argv=sys.argv)[1:])
 
@@ -1177,7 +1190,10 @@ def main() -> None:
         fps=args.camera_fps,
         frame_id=args.camera_frame_id,
     )
-    gun_camera_url = os.environ.get("DWC_GUN_CAMERA_RTSP_URL", "").strip()
+    GUN_CAMERA_CONFIG = ConfigParser(interpolation=None)
+    with (Path(__file__).resolve().parent / "gun-camera.conf").open(encoding="utf-8") as config_file:
+        GUN_CAMERA_CONFIG.read_file(config_file)
+    gun_camera_url = GUN_CAMERA_CONFIG.get("gun_camera", "rtsp_url", fallback="").strip()
     gun_capture = RtspCapture(
         store=store,
         url=gun_camera_url,
@@ -1185,6 +1201,7 @@ def main() -> None:
         max_fps=args.gun_camera_max_fps,
         width=args.gun_width,
         height=args.gun_height,
+        codec=GUN_CAMERA_CONFIG.get("gun_camera", "codec", fallback="h265"),
     ) if gun_camera_url else None
 
     detector = GunRemoteDetector(
@@ -1216,7 +1233,10 @@ def main() -> None:
 
     rospy.on_shutdown(shutdown)
     try:
-        capture.start()
+        if os.path.exists(args.camera_device):
+            capture.start()
+        else:
+            rospy.logwarn("Gemini device absent; network camera remains available: %s", args.camera_device)
         if gun_capture is not None:
             gun_capture.start()
         if detector is not None:

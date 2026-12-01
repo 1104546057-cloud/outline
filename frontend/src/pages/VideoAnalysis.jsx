@@ -1,4 +1,7 @@
+import CameraPtzControl from '../components/CameraPtzControl'
 import { useEffect, useRef, useState } from 'react'
+import RecognitionDrivePanel from '../components/RecognitionDrivePanel'
+import CameraRecordingControl from '../components/CameraRecordingControl'
 import ThemedSelect from '../components/ThemedSelect'
 import { authFetch } from '../utils/authFetch'
 import '../styles/VideoAnalysis.css'
@@ -394,7 +397,7 @@ function OverviewPane() {
             stale={detectionsStale}
           />
           <div className="va-video-topbar">
-            <span>华为枪式摄像头 · {selectedDevice?.name || '未选择设备'}</span>
+            <span>巡检摄像头 · {selectedDevice?.name || '未选择设备'}</span>
             <strong>{selectedLive ? '当前画面' : '等待上线'}</strong>
           </div>
           <div className="va-video-bottom">
@@ -405,6 +408,10 @@ function OverviewPane() {
           </div>
         </div>
         <div className="va-track-strip">
+          <CameraPtzControl key={`ptz-${gunDeviceId}`} deviceId={gunDeviceId}
+            connected={Boolean(selectedDevice?.control_connected && selectedLive && !previewUrl)} />
+          <CameraRecordingControl key={gunDeviceId} deviceId={gunDeviceId}
+            canRecord={Boolean(selectedLive && gunCameraStatus === 'streaming' && !previewUrl)} />
           <label className="va-test-upload">
             <Icon name="upload" size={16} />
             上传照片测试推理
@@ -441,6 +448,7 @@ function OverviewPane() {
           <div><dt>检测框</dt><dd>{active?.bbox ? `${Math.round(active.bbox.x || 0)},${Math.round(active.bbox.y || 0)} ${Math.round(active.bbox.width || 0)}×${Math.round(active.bbox.height || 0)}` : '--'}</dd></div>
           <div><dt>画面来源</dt><dd>{detectionData?.source || (cameraConfigured ? 'camera' : '未接入')}</dd></div>
         </dl>
+        <RecognitionDrivePanel device={selectedDevice} />
       </aside>
 
       <section className="va-flow-panel">

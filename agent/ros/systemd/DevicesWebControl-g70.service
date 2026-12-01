@@ -1,0 +1,20 @@
+[Unit]
+Description=DevicesWebControl WHEELTEC G70 GNSS Driver
+Requires=turn_on_wheeltec_robot.service
+After=turn_on_wheeltec_robot.service
+Conflicts=gpsd.service gpsd.socket
+Before=DevicesWebControl-iot_client.service
+
+[Service]
+Type=simple
+User=wheeltec
+Group=wheeltec
+SupplementaryGroups=dialout
+Environment="ROS_MASTER_URI=http://localhost:11311"
+Environment="ROS_IP=127.0.0.1"
+ExecStart=/bin/bash -c 'set -e; source /opt/ros/noetic/setup.bash; source /home/wheeltec/wheeltec_robot/devel/setup.bash; for i in {1..60}; do if rosparam get /run_id >/dev/null 2>&1; then exec roslaunch wheeltec_gps_driver wheeltec_nmea_driver.launch; fi; sleep 1; done; echo "等待 ROS Master 就绪超时" >&2; exit 1'
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

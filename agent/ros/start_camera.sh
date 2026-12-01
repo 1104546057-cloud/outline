@@ -1,32 +1,55 @@
 #!/bin/bash
 set -euo pipefail
 
-ROS_SETUP="${ROS_SETUP:-/opt/ros/noetic/setup.bash}"
-RUN_USER_NAME="${USER:-$(id -un)}"
-WHEELTEC_SETUP="${WHEELTEC_SETUP:-/home/${RUN_USER_NAME}/wheeltec_robot/devel/setup.bash}"
-LIDAR_SETUP="${LIDAR_SETUP:-/home/${RUN_USER_NAME}/wheeltec_lidar/devel/setup.bash}"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PYTHON_BIN="${PYTHON_BIN:-/usr/bin/python3}"
-CAMERA_DEVICE="${CAMERA_DEVICE:-/dev/Astra_Gemini}"
-CAMERA_HTTP_PORT="${CAMERA_HTTP_PORT:-8080}"
-CAMERA_ROSCONSOLE_CONFIG="${CAMERA_ROSCONSOLE_CONFIG:-${SCRIPT_DIR}/rosconsole_camera.config}"
-LIDAR_TOPIC="${LIDAR_TOPIC:-/point_cloud_raw}"
-START_LIDAR_DRIVER="${START_LIDAR_DRIVER:-auto}"
-GUN_CAMERA_ENV_FILE="${GUN_CAMERA_ENV_FILE:-/etc/devices-web-control/gun-camera.env}"
+PYTHON_BIN="/usr/bin/python3"
 
-if [ -f "$GUN_CAMERA_ENV_FILE" ]; then
-  set -a
-  source "$GUN_CAMERA_ENV_FILE"
-  set +a
+# Read INI configuration into shell-local variables; do not export business settings.
+settings_output="$("$PYTHON_BIN" - "$SCRIPT_DIR/camera.conf" <<'PY'
+from configparser import ConfigParser
+from pathlib import Path
+import sys
+
+config_path = Path(sys.argv[1])
+config = ConfigParser(interpolation=None)
+with config_path.open(encoding='utf-8') as config_file:
+    config.read_file(config_file)
+defaults = (
+    ('ros_setup', '/opt/ros/noetic/setup.bash'),
+    ('wheeltec_setup', '/home/wheeltec/wheeltec_robot/devel/setup.bash'),
+    ('lidar_setup', '/home/wheeltec/wheeltec_lidar/devel/setup.bash'),
+    ('camera_device', '/dev/Astra_Gemini'),
+    ('rosconsole_config', str(config_path.parent / 'rosconsole_camera.config')),
+    ('lidar_topic', '/point_cloud_raw'),
+    ('start_lidar_driver', 'auto'),
+)
+values = [config.get('camera', key, fallback=default).strip() for key, default in defaults]
+if any('\n' in value or '\r' in value for value in values):
+    raise ValueError('Camera startup settings must be single-line values')
+if values[-1] not in ('auto', 'always', 'never'):
+    raise ValueError('Invalid camera start_lidar_driver setting')
+print('\n'.join(values))
+PY
+)"
+mapfile -t camera_settings <<< "$settings_output"
+if [ "${#camera_settings[@]}" -ne 7 ]; then
+  echo "Invalid camera startup configuration" >&2
+  exit 1
 fi
+ROS_SETUP="${camera_settings[0]}"
+WHEELTEC_SETUP="${camera_settings[1]}"
+LIDAR_SETUP="${camera_settings[2]}"
+CAMERA_DEVICE="${camera_settings[3]}"
+CAMERA_ROSCONSOLE_CONFIG="${camera_settings[4]}"
+LIDAR_TOPIC="${camera_settings[5]}"
+START_LIDAR_DRIVER="${camera_settings[6]}"
 
 if [ ! -f "$ROS_SETUP" ] || [ ! -f "$WHEELTEC_SETUP" ]; then
   echo "ROS 环境未找到: $ROS_SETUP / $WHEELTEC_SETUP" >&2
   exit 1
 fi
 if [ ! -e "$CAMERA_DEVICE" ]; then
-  echo "Gemini Pro 彩色设备不存在: $CAMERA_DEVICE" >&2
-  exit 1
+  echo "Gemini 未接入，继续启动网络摄像头和雷达: $CAMERA_DEVICE" >&2
 fi
 if [ ! -f "$CAMERA_ROSCONSOLE_CONFIG" ]; then
   echo "ROS 相机日志配置不存在: $CAMERA_ROSCONSOLE_CONFIG" >&2
@@ -76,6 +99,7 @@ cleanup() {
 trap cleanup EXIT
 trap 'exit 0' INT TERM HUP
 
+if [ -e "$CAMERA_DEVICE" ]; then
 # Astra 节点只打开深度传感器，彩色 MJPEG 由 ros_camera_server.py 原样转发。
 ROSCONSOLE_CONFIG_FILE="$CAMERA_ROSCONSOLE_CONFIG" \
   roslaunch astra_camera gemini.launch \
@@ -86,6 +110,7 @@ ROSCONSOLE_CONFIG_FILE="$CAMERA_ROSCONSOLE_CONFIG" \
   enable_point_cloud_xyzrgb:=false \
   depth_fps:=30 &
 children+=("$!")
+fi
 
 lidar_has_publisher() {
   timeout 2 rostopic echo -n 1 "$LIDAR_TOPIC" >/dev/null 2>&1
@@ -134,27 +159,7 @@ if [ "$START_LIDAR_DRIVER" != "never" ]; then
   children+=("$!")
 fi
 
-"$PYTHON_BIN" "$SCRIPT_DIR/ros_camera_server.py" \
-  --host 127.0.0.1 \
-  --port "$CAMERA_HTTP_PORT" \
-  --camera-device "$CAMERA_DEVICE" \
-  --camera-fps 15 \
-  --rgb-compressed-topic /camera/rgb/image_raw/compressed \
-  --depth-topic /camera/depth/image_raw \
-  --depth-max-fps 10 \
-  --lidar-topic "$LIDAR_TOPIC" \
-  --lidar-max-fps 5 \
-  --lidar-range-m 20 \
-  --gun-camera-max-fps 6 \
-  --gun-width 1920 \
-  --gun-height 1080 \
-  --gun-jpeg-quality 55 \
-  --stream-fps 15 \
-  --remote-detect-url "${DWC_REMOTE_DETECT_URL:-http://10.139.91.78:9100/detect}" \
-  --remote-detect-width "${DWC_REMOTE_DETECT_WIDTH:-640}" \
-  --remote-detect-jpeg-quality "${DWC_REMOTE_DETECT_JPEG_QUALITY:-80}" \
-  --remote-detect-timeout "${DWC_REMOTE_DETECT_TIMEOUT:-8}" \
-  --remote-detect-interval "${DWC_REMOTE_DETECT_INTERVAL:-0.5}" &
+"$PYTHON_BIN" "$SCRIPT_DIR/ros_camera_server.py" &
 children+=("$!")
 
 # 任一核心进程退出时，停止整组进程并交给 systemd 重启。

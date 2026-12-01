@@ -1,0 +1,13 @@
+[Unit]
+Description=Wheeltec Robot Base ROS Launch
+After=network.target
+
+[Service]
+Type=simple
+User=wheeltec
+ExecStart=/bin/bash -c "source /opt/ros/noetic/setup.bash; source /home/wheeltec/wheeltec_robot/devel/setup.bash; roslaunch turn_on_wheeltec_robot turn_on_wheeltec_robot.launch"
+Restart=on-failure
+RestartSec=3
+
+[Install]
+WantedBy=multi-user.target

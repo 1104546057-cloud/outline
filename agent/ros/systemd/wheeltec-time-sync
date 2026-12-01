@@ -1,0 +1,36 @@
+#!/bin/bash
+set -u
+
+# systemd-timesyncd is the primary clock source.  Do not delay the robot agent
+# when NTP has already synchronized the clock.
+/usr/bin/timedatectl set-ntp true >/dev/null 2>&1 || true
+if [ "$(/usr/bin/timedatectl show -p NTPSynchronized --value 2>/dev/null)" = "yes" ]; then
+  /usr/bin/logger -t wheeltec-time-sync "systemd time is already synchronized"
+  exit 0
+fi
+
+# A web Date header is only a bounded fallback for devices whose RTC starts
+# with an invalid date.  Network failure must not hold the control service.
+server_date="$(
+  /usr/bin/curl -4fsSkI --connect-timeout 4 --max-time 8 \
+    https://uav.roy233.com/ 2>/dev/null |
+    /usr/bin/awk 'BEGIN { IGNORECASE=1 } /^date:/ { sub(/\r$/, ""); sub(/^date:[[:space:]]*/, ""); print; exit }'
+)"
+
+if [ -n "$server_date" ]; then
+  target_epoch="$(/bin/date -u -d "$server_date" +%s 2>/dev/null || true)"
+  if [ -n "$target_epoch" ]; then
+    now_epoch="$(/bin/date +%s)"
+    if [ "$now_epoch" -lt 1704067200 ] || \
+       [ "$target_epoch" -gt $((now_epoch + 86400)) ] || \
+       [ "$target_epoch" -lt $((now_epoch - 86400)) ]; then
+      /bin/date -u -s "$server_date" >/dev/null
+    fi
+    /usr/sbin/hwclock --systohc 2>/dev/null || true
+    /usr/bin/logger -t wheeltec-time-sync "system time checked from bounded web Date fallback"
+    exit 0
+  fi
+fi
+
+/usr/bin/logger -t wheeltec-time-sync "web Date fallback unavailable; continuing with system NTP"
+exit 0

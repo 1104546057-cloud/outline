@@ -80,7 +80,7 @@ def _build_device_response(dev: Device, db: Session) -> dict:
 
 
 @router.get("/devices")
-async def list_devices(
+def list_devices(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):

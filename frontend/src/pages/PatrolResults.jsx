@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
+import { useSearchParams } from 'react-router-dom'
 import { authFetch } from '../utils/authFetch'
 import '../styles/PatrolResults.css'
 
@@ -78,11 +79,12 @@ function TrackPreview({ points = [], large = false }) {
 }
 
 export default function PatrolResults() {
+  const [searchParams] = useSearchParams()
   const [items, setItems] = useState([])
   const [counts, setCounts] = useState({ all: 0, image: 0, video: 0, track: 0, ai: 0 })
-  const [resultType, setResultType] = useState('all')
-  const [searchText, setSearchText] = useState('')
-  const [debouncedSearch, setDebouncedSearch] = useState('')
+  const [resultType, setResultType] = useState(() => searchParams.get('type') === 'video' ? 'video' : 'all')
+  const [searchText, setSearchText] = useState(() => searchParams.get('file') || '')
+  const [debouncedSearch, setDebouncedSearch] = useState(() => searchParams.get('file') || '')
   const [page, setPage] = useState(1)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -248,6 +250,8 @@ export default function PatrolResults() {
                     <h2 title={item.name}>{item.name}</h2>
                     <p><span>巡航设备</span><strong>{item.device_name}</strong></p>
                     <p><span>采集时间</span><strong>{formatDate(item.captured_at)}</strong></p>
+                    {item.type === 'video' && item.duration != null && <p><span>录像时长</span><strong>{item.duration} 秒 · {item.view === 'gun' ? '巡检摄像头' : '彩色相机'}</strong></p>}
+                    {item.task_name && <p><span>巡检任务</span><strong>{item.task_name}</strong></p>}
                     {item.type === 'ai' && <p><span>分析摘要</span><strong>{item.summary}</strong></p>}
                     <div className="pr-card-footer">
                       <span>{item.source}</span>

@@ -427,7 +427,7 @@ async def delete_patrol_route(
 # ===== 巡检任务 API =====
 
 @router.get("/tasks")
-async def list_patrol_tasks(
+def list_patrol_tasks(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
@@ -446,7 +446,7 @@ async def list_patrol_tasks(
             "route_distance": t.route.distance if t.route else None,
             "device_id": t.device_id,
             "device_name": t.device.name if t.device else None,
-            "gps_track": t.gps_track,
+            "gps_track_count": len(t.gps_track or []),
             "started_at": t.started_at.isoformat() if t.started_at else None,
             "ended_at": t.ended_at.isoformat() if t.ended_at else None,
             "created_at": t.created_at.isoformat() if t.created_at else None,
@@ -456,7 +456,7 @@ async def list_patrol_tasks(
 
 
 @router.get("/tasks/{task_id}")
-async def get_patrol_task(
+def get_patrol_task(
     task_id: int,
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),

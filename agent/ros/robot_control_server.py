@@ -33,6 +33,8 @@ from rtk_route_executor import RtkRouteExecutor
 from rtk_heading import ALIGNED_TOPIC, install_heading, require_heading, heading_status
 from rtk_velocity_guard import RAW_TOPIC, RtkVelocityGuard
 from dai_runtime import gpu_ready_from_payload, parse_systemctl_show
+from joystick_control import JoystickService, JoystickSettings
+from std_msgs.msg import String
 try:
     from move_base_msgs.msg import MoveBaseActionResult
 except ImportError:
@@ -47,123 +49,124 @@ except ImportError:
 
 
 SCRIPT_DIR = Path(__file__).resolve().parent
+CONTROL_CONFIG = ConfigParser(interpolation=None)
+with (SCRIPT_DIR / "robot_control.conf").open(encoding="utf-8") as config_file:
+    CONTROL_CONFIG.read_file(config_file)
+RTK_CONFIG = ConfigParser(interpolation=None)
+with (SCRIPT_DIR / "rtk.conf").open(encoding="utf-8") as config_file:
+    RTK_CONFIG.read_file(config_file)
+DAI_CONFIG = ConfigParser(interpolation=None)
+with (SCRIPT_DIR / "dai-control.conf").open(encoding="utf-8") as config_file:
+    DAI_CONFIG.read_file(config_file)
+CAMERA_CONFIG = ConfigParser(interpolation=None)
+with (SCRIPT_DIR / "camera.conf").open(encoding="utf-8") as config_file:
+    CAMERA_CONFIG.read_file(config_file)
 CONFIG_FILE = SCRIPT_DIR / "iot_client.conf"
 CMD_TIMEOUT_SEC = 0.5
 MAX_LINEAR = 3.0
 MAX_ANGULAR = 2.0
-MANUAL_MAX_ANGULAR_RATE = float(os.environ.get("DWC_MANUAL_MAX_ANGULAR_RATE", "1.2"))
+MANUAL_MAX_ANGULAR_RATE = float(CONTROL_CONFIG.get('control', 'manual_max_angular_rate', fallback="1.2"))
+# Must stay root-owned; the sudoers rule only allows this exact path with no arguments.
+POWER_OFF_SCRIPT = "/usr/local/sbin/dwc-power-off"
+POWER_OFF_DELAY_SECONDS = 5
 RECONNECT_DELAY_MAX_SEC = 2
 WEBSOCKET_OPEN_TIMEOUT_SEC = 5
 WEBSOCKET_PING_INTERVAL_SEC = 5
 WEBSOCKET_PING_TIMEOUT_SEC = 5
 MEDIA_SEND_TIMEOUT_SEC = 3
-LOCAL_CAMERA_URL = "http://127.0.0.1:8080/?action=stream&view={view}"
-LOCAL_DETECTIONS_URL = "http://127.0.0.1:8080/detections"
-LOCAL_DETECTION_CONTROL_URL = "http://127.0.0.1:8080/detections/control"
-DAI_SSH_HOST = os.environ.get("DWC_DAI_SSH_HOST", "10.139.91.78").strip()
-DAI_SSH_USER = os.environ.get("DWC_DAI_SSH_USER", "dai").strip()
-DAI_SSH_PORT = int(os.environ.get("DWC_DAI_SSH_PORT", "22"))
-DAI_SSH_IDENTITY_FILE = os.environ.get("DWC_DAI_SSH_IDENTITY_FILE", "").strip()
+LOCAL_CAMERA_BASE = "http://127.0.0.1:" + CAMERA_CONFIG.get("camera", "port", fallback="8080")
+LOCAL_CAMERA_URL = LOCAL_CAMERA_BASE + "/?action=stream&view={view}"
+LOCAL_DETECTIONS_URL = LOCAL_CAMERA_BASE + "/detections"
+LOCAL_DETECTION_CONTROL_URL = LOCAL_CAMERA_BASE + "/detections/control"
+DAI_SSH_HOST = DAI_CONFIG.get('dai', 'ssh_host', fallback="10.139.91.78").strip()
+DAI_SSH_USER = DAI_CONFIG.get('dai', 'ssh_user', fallback="dai").strip()
+DAI_SSH_PORT = int(DAI_CONFIG.get('dai', 'ssh_port', fallback="22"))
+DAI_SSH_IDENTITY_FILE = DAI_CONFIG.get('dai', 'ssh_identity_file', fallback="").strip()
 if not DAI_SSH_IDENTITY_FILE and os.path.exists("/home/wheeltec/.ssh/id_ed25519"):
     DAI_SSH_IDENTITY_FILE = "/home/wheeltec/.ssh/id_ed25519"
-DAI_SERVICE_NAME = os.environ.get("DWC_DAI_SERVICE", "dai-remote-yolo.service").strip()
-DAI_HTTP_STATUS_URL = os.environ.get(
-    "DWC_DAI_STATUS_URL",
-    f"http://{DAI_SSH_HOST}:9100/status",
-).strip()
-DAI_SSH_TIMEOUT_SEC = float(os.environ.get("DWC_DAI_SSH_TIMEOUT", "8"))
-DAI_START_TIMEOUT_SEC = float(os.environ.get("DWC_DAI_START_TIMEOUT", "60"))
+DAI_SERVICE_NAME = DAI_CONFIG.get('dai', 'service', fallback="dai-remote-yolo.service").strip()
+DAI_HTTP_STATUS_URL = DAI_CONFIG.get('dai', 'status_url', fallback=f"http://{DAI_SSH_HOST}:9100/status").strip()
+DAI_SSH_TIMEOUT_SEC = float(DAI_CONFIG.get('dai', 'ssh_timeout', fallback="8"))
+DAI_START_TIMEOUT_SEC = float(DAI_CONFIG.get('dai', 'start_timeout', fallback="60"))
 DAI_SERVICE_LOCK = threading.Lock()
 MEDIA_HEADER = struct.Struct("!BQ")
 MEDIA_VIEW_CODES = {"color": 1, "depth": 2, "lidar": 3, "gun": 4}
-SLAM_MAP_DIR = Path(os.environ.get("DWC_SLAM_MAP_DIR", "/home/wheeltec/Dong/DevicesWebControl/slam_map"))
-NAV_LOG_FILE = Path(os.environ.get("DWC_NAV_LOG_FILE", "/tmp/devices_web_control_navigation.log"))
-NAV_PREVIEW_MAX_SIZE = int(os.environ.get("DWC_NAV_PREVIEW_MAX_SIZE", "1000"))
-MAPPING_PREVIEW_MAX_SIZE = int(os.environ.get("DWC_MAPPING_PREVIEW_MAX_SIZE", "700"))
-MAPPING_LOG_FILE = Path(os.environ.get("DWC_MAPPING_LOG_FILE", "/tmp/devices_web_control_mapping.log"))
+SLAM_MAP_DIR = Path(CONTROL_CONFIG.get('control', 'slam_map_dir', fallback="/home/wheeltec/Dong/DevicesWebControl/slam_map"))
+NAV_LOG_FILE = Path(CONTROL_CONFIG.get('control', 'nav_log_file', fallback="/tmp/devices_web_control_navigation.log"))
+NAV_PREVIEW_MAX_SIZE = int(CONTROL_CONFIG.get('control', 'nav_preview_max_size', fallback="1000"))
+MAPPING_PREVIEW_MAX_SIZE = int(CONTROL_CONFIG.get('control', 'mapping_preview_max_size', fallback="700"))
+MAPPING_LOG_FILE = Path(CONTROL_CONFIG.get('control', 'mapping_log_file', fallback="/tmp/devices_web_control_mapping.log"))
 MAPPING_ALGORITHM = "cartographer"
-AMCL_POSE_STALE_SEC = float(os.environ.get("DWC_AMCL_POSE_STALE_SEC", "2.0"))
-AMCL_MAX_COVARIANCE_X = float(os.environ.get("DWC_AMCL_MAX_COVARIANCE_X", "0.25"))
-AMCL_MAX_COVARIANCE_Y = float(os.environ.get("DWC_AMCL_MAX_COVARIANCE_Y", "0.25"))
-AMCL_MAX_COVARIANCE_YAW = float(os.environ.get("DWC_AMCL_MAX_COVARIANCE_YAW", "0.3"))
-AMCL_SETTLE_SEC = float(os.environ.get("DWC_AMCL_SETTLE_SEC", "2.0"))
-AMCL_POSE_SAVE_INTERVAL_SEC = float(os.environ.get("DWC_AMCL_POSE_SAVE_INTERVAL_SEC", "5.0"))
-ROS_SETUP = os.environ.get("DWC_ROS_SETUP", "/opt/ros/noetic/setup.bash")
-LIDAR_SETUP = os.environ.get("DWC_LIDAR_SETUP", "/home/wheeltec/wheeltec_lidar/devel/setup.bash")
-WHEELTEC_SETUP = os.environ.get("DWC_WHEELTEC_SETUP", "/home/wheeltec/wheeltec_robot/devel/setup.bash")
-CARTOGRAPHER_SETUP = os.environ.get("DWC_CARTOGRAPHER_SETUP", "/home/wheeltec/cartographer_ws/devel/setup.bash")
+AMCL_POSE_STALE_SEC = float(CONTROL_CONFIG.get('control', 'amcl_pose_stale_sec', fallback="2.0"))
+AMCL_MAX_COVARIANCE_X = float(CONTROL_CONFIG.get('control', 'amcl_max_covariance_x', fallback="0.25"))
+AMCL_MAX_COVARIANCE_Y = float(CONTROL_CONFIG.get('control', 'amcl_max_covariance_y', fallback="0.25"))
+AMCL_MAX_COVARIANCE_YAW = float(CONTROL_CONFIG.get('control', 'amcl_max_covariance_yaw', fallback="0.3"))
+AMCL_SETTLE_SEC = float(CONTROL_CONFIG.get('control', 'amcl_settle_sec', fallback="2.0"))
+AMCL_POSE_SAVE_INTERVAL_SEC = float(CONTROL_CONFIG.get('control', 'amcl_pose_save_interval_sec', fallback="5.0"))
+ROS_SETUP = CONTROL_CONFIG.get('control', 'ros_setup', fallback="/opt/ros/noetic/setup.bash")
+LIDAR_SETUP = CONTROL_CONFIG.get('control', 'lidar_setup', fallback="/home/wheeltec/wheeltec_lidar/devel/setup.bash")
+WHEELTEC_SETUP = CONTROL_CONFIG.get('control', 'wheeltec_setup', fallback="/home/wheeltec/wheeltec_robot/devel/setup.bash")
+CARTOGRAPHER_SETUP = CONTROL_CONFIG.get('control', 'cartographer_setup', fallback="/home/wheeltec/cartographer_ws/devel/setup.bash")
 SCAN_CONVERTER_LAUNCH = Path(
-    os.environ.get(
-        "DWC_SCAN_CONVERTER_LAUNCH",
-        str(SCRIPT_DIR / "launch" / "dwc_pointcloud_scan.launch"),
-    )
+    CONTROL_CONFIG.get('control', 'scan_converter_launch', fallback=str(SCRIPT_DIR / "launch" / "dwc_pointcloud_scan.launch"))
 )
 CARTOGRAPHER_LAUNCH = Path(
-    os.environ.get(
-        "DWC_CARTOGRAPHER_LAUNCH",
-        str(SCRIPT_DIR / "launch" / "dwc_cartographer_2d.launch"),
-    )
+    CONTROL_CONFIG.get('control', 'cartographer_launch', fallback=str(SCRIPT_DIR / "launch" / "dwc_cartographer_2d.launch"))
 )
 CARTOGRAPHER_CONFIG_DIR = Path(
-    os.environ.get(
-        "DWC_CARTOGRAPHER_CONFIG_DIR",
-        str(SCRIPT_DIR / "cartographer"),
-    )
+    CONTROL_CONFIG.get('control', 'cartographer_config_dir', fallback=str(SCRIPT_DIR / "cartographer"))
 )
-RTK_NAV_LOG_FILE = Path(os.environ.get("DWC_RTK_NAV_LOG_FILE", "/tmp/devices_web_control_rtk_navigation.log"))
+RTK_NAV_LOG_FILE = Path(RTK_CONFIG.get('rtk', 'nav_log_file', fallback="/tmp/devices_web_control_rtk_navigation.log"))
 RTK_NTRIP_STATUS_FILE = Path(
-    os.environ.get("DWC_RTK_NTRIP_STATUS_FILE", "/tmp/devices_web_control_ntrip_status.json")
+    RTK_CONFIG.get('rtk', 'ntrip_status_file', fallback="/tmp/devices_web_control_ntrip_status.json")
 )
 RTK_NAV_LAUNCH = Path(
-    os.environ.get("DWC_RTK_NAV_LAUNCH", str(SCRIPT_DIR / "launch" / "dwc_rtk_navigation.launch"))
+    RTK_CONFIG.get('rtk', 'nav_launch', fallback=str(SCRIPT_DIR / "launch" / "dwc_rtk_navigation.launch"))
 )
-RTK_GPS_TOPIC = os.environ.get("DWC_RTK_GPS_TOPIC", "/gps/fix")
-RTK_GGA_TOPIC = os.environ.get("DWC_RTK_GGA_TOPIC", "/gnss/gpgga")
-RTK_IMU_TOPIC = os.environ.get("DWC_RTK_IMU_TOPIC", "/imu")
-RTK_ODOM_TOPIC = os.environ.get("DWC_RTK_ODOM_TOPIC", "/odom")
-RTK_SCAN_TOPIC = os.environ.get("DWC_RTK_SCAN_TOPIC", "/scan")
-RTK_BASE_FRAME = os.environ.get("DWC_RTK_BASE_FRAME", "base_footprint")
-RTK_ODOM_FRAME = os.environ.get("DWC_RTK_ODOM_FRAME", "odom_combined")
-RTK_GPS_FRAME = os.environ.get("DWC_RTK_GPS_FRAME", "navsat_link")
-RTK_GPS_OFFSET_X = float(os.environ.get("DWC_RTK_GPS_OFFSET_X", "0.0"))
-RTK_GPS_OFFSET_Y = float(os.environ.get("DWC_RTK_GPS_OFFSET_Y", "0.0"))
-RTK_GPS_OFFSET_Z = float(os.environ.get("DWC_RTK_GPS_OFFSET_Z", "0.0"))
-RTK_LOSS_GRACE_SEC = float(os.environ.get("DWC_RTK_LOSS_GRACE_SEC", "1.0"))
-RTK_ROUTE_MAX_DISTANCE_M = float(os.environ.get("DWC_RTK_ROUTE_MAX_DISTANCE_M", "inf"))
-RTK_ROUTE_STRAIGHT_SPACING_M = float(os.environ.get("DWC_RTK_ROUTE_STRAIGHT_SPACING_M", "3.0"))
-RTK_ROUTE_TURN_SPACING_M = float(os.environ.get("DWC_RTK_ROUTE_TURN_SPACING_M", "1.0"))
-RTK_ROUTE_TURN_THRESHOLD_DEG = float(os.environ.get("DWC_RTK_ROUTE_TURN_THRESHOLD_DEG", "12.0"))
-RTK_ROUTE_TURN_WINDOW_M = float(os.environ.get("DWC_RTK_ROUTE_TURN_WINDOW_M", "0.75"))
-RTK_ROUTE_START_SKIP_DISTANCE_M = float(os.environ.get("DWC_RTK_ROUTE_START_SKIP_DISTANCE_M", "1.0"))
-RTK_ROUTE_MAX_DEVIATION_M = float(os.environ.get("DWC_RTK_ROUTE_MAX_DEVIATION_M", "1.2"))
-RTK_ROUTE_DEVIATION_GRACE_SEC = float(os.environ.get("DWC_RTK_ROUTE_DEVIATION_GRACE_SEC", "1.0"))
-RTK_ROUTE_WAYPOINT_TIMEOUT_SEC = float(os.environ.get("DWC_RTK_ROUTE_WAYPOINT_TIMEOUT_SEC", "45.0"))
-RTK_ROUTE_STARTUP_TIMEOUT_SEC = float(os.environ.get("DWC_RTK_ROUTE_STARTUP_TIMEOUT_SEC", "20.0"))
-RTK_FROM_LL_TIMEOUT_SEC = float(os.environ.get("DWC_RTK_FROM_LL_TIMEOUT_SEC", "12.0"))
-RTK_TF_READY_TIMEOUT_SEC = float(os.environ.get("DWC_RTK_TF_READY_TIMEOUT_SEC", "12.0"))
+RTK_GPS_TOPIC = RTK_CONFIG.get('rtk', 'gps_topic', fallback="/gps/fix")
+RTK_GGA_TOPIC = RTK_CONFIG.get('rtk', 'gga_topic', fallback="/gnss/gpgga")
+RTK_IMU_TOPIC = RTK_CONFIG.get('rtk', 'imu_topic', fallback="/imu")
+RTK_ODOM_TOPIC = RTK_CONFIG.get('rtk', 'odom_topic', fallback="/odom")
+RTK_SCAN_TOPIC = RTK_CONFIG.get('rtk', 'scan_topic', fallback="/scan")
+RTK_BASE_FRAME = RTK_CONFIG.get('rtk', 'base_frame', fallback="base_footprint")
+RTK_ODOM_FRAME = RTK_CONFIG.get('rtk', 'odom_frame', fallback="odom_combined")
+RTK_GPS_FRAME = RTK_CONFIG.get('rtk', 'gps_frame', fallback="navsat_link")
+RTK_GPS_OFFSET_X = float(RTK_CONFIG.get('rtk', 'gps_offset_x', fallback="0.0"))
+RTK_GPS_OFFSET_Y = float(RTK_CONFIG.get('rtk', 'gps_offset_y', fallback="0.0"))
+RTK_GPS_OFFSET_Z = float(RTK_CONFIG.get('rtk', 'gps_offset_z', fallback="0.0"))
+RTK_LOSS_GRACE_SEC = float(RTK_CONFIG.get('rtk', 'loss_grace_sec', fallback="1.0"))
+RTK_ROUTE_MAX_DISTANCE_M = float(RTK_CONFIG.get('rtk', 'route_max_distance_m', fallback="inf"))
+RTK_ROUTE_STRAIGHT_SPACING_M = float(RTK_CONFIG.get('rtk', 'route_straight_spacing_m', fallback="3.0"))
+RTK_ROUTE_TURN_SPACING_M = float(RTK_CONFIG.get('rtk', 'route_turn_spacing_m', fallback="1.0"))
+RTK_ROUTE_TURN_THRESHOLD_DEG = float(RTK_CONFIG.get('rtk', 'route_turn_threshold_deg', fallback="12.0"))
+RTK_ROUTE_TURN_WINDOW_M = float(RTK_CONFIG.get('rtk', 'route_turn_window_m', fallback="0.75"))
+RTK_ROUTE_START_SKIP_DISTANCE_M = float(RTK_CONFIG.get('rtk', 'route_start_skip_distance_m', fallback="1.0"))
+RTK_ROUTE_MAX_DEVIATION_M = float(RTK_CONFIG.get('rtk', 'route_max_deviation_m', fallback="1.2"))
+RTK_ROUTE_DEVIATION_GRACE_SEC = float(RTK_CONFIG.get('rtk', 'route_deviation_grace_sec', fallback="1.0"))
+RTK_ROUTE_WAYPOINT_TIMEOUT_SEC = float(RTK_CONFIG.get('rtk', 'route_waypoint_timeout_sec', fallback="45.0"))
+RTK_ROUTE_STARTUP_TIMEOUT_SEC = float(RTK_CONFIG.get('rtk', 'route_startup_timeout_sec', fallback="20.0"))
+RTK_FROM_LL_TIMEOUT_SEC = float(RTK_CONFIG.get('rtk', 'from_ll_timeout_sec', fallback="12.0"))
+RTK_TF_READY_TIMEOUT_SEC = float(RTK_CONFIG.get('rtk', 'tf_ready_timeout_sec', fallback="12.0"))
 RTK_TRACKER = RtkHealthTracker(
     RtkThresholds(
-        stale_sec=float(os.environ.get("DWC_RTK_FIX_STALE_SEC", "2.0")),
-        gga_stale_sec=float(os.environ.get("DWC_RTK_GGA_STALE_SEC", "2.0")),
-        min_jump_m=float(os.environ.get("DWC_RTK_MIN_JUMP_M", "1.0")),
-        max_jump_speed_mps=float(os.environ.get("DWC_RTK_MAX_JUMP_SPEED_MPS", "3.0")),
-        recovery_fixes=max(1, int(os.environ.get("DWC_RTK_RECOVERY_FIXES", "3"))),
+        stale_sec=float(RTK_CONFIG.get('rtk', 'fix_stale_sec', fallback="2.0")),
+        gga_stale_sec=float(RTK_CONFIG.get('rtk', 'gga_stale_sec', fallback="2.0")),
+        min_jump_m=float(RTK_CONFIG.get('rtk', 'min_jump_m', fallback="1.0")),
+        max_jump_speed_mps=float(RTK_CONFIG.get('rtk', 'max_jump_speed_mps', fallback="3.0")),
+        recovery_fixes=max(1, int(RTK_CONFIG.get('rtk', 'recovery_fixes', fallback="3"))),
     )
 )
 RTK_ROAD_WORKSPACE_DIR = Path(
-    os.environ.get(
-        "DWC_RTK_ROAD_WORKSPACE_DIR",
-        "/home/wheeltec/Dong/DevicesWebControl/rtk_roads",
-    )
+    RTK_CONFIG.get('rtk', 'road_workspace_dir', fallback="/home/wheeltec/Dong/DevicesWebControl/rtk_roads")
 )
 RTK_ROAD_WORKSPACE = RoadWorkspace(
     RTK_ROAD_WORKSPACE_DIR,
-    preview_limit=int(os.environ.get("DWC_RTK_ROAD_PREVIEW_POINTS", "500")),
-    min_record_spacing_m=float(os.environ.get("DWC_RTK_ROAD_RECORD_SPACING_M", "1.0")),
-    turn_record_spacing_m=float(os.environ.get("DWC_RTK_ROAD_TURN_RECORD_SPACING_M", "0.5")),
-    turn_threshold_deg=float(os.environ.get("DWC_RTK_ROAD_TURN_THRESHOLD_DEG", "12.0")),
-    network_spacing_m=float(os.environ.get("DWC_RTK_ROAD_NETWORK_SPACING_M", "0.25")),
-    merge_radius_m=float(os.environ.get("DWC_RTK_ROAD_MERGE_RADIUS_M", "0.75")),
+    preview_limit=int(RTK_CONFIG.get('rtk', 'road_preview_points', fallback="500")),
+    min_record_spacing_m=float(RTK_CONFIG.get('rtk', 'road_record_spacing_m', fallback="1.0")),
+    turn_record_spacing_m=float(RTK_CONFIG.get('rtk', 'road_turn_record_spacing_m', fallback="0.5")),
+    turn_threshold_deg=float(RTK_CONFIG.get('rtk', 'road_turn_threshold_deg', fallback="12.0")),
+    network_spacing_m=float(RTK_CONFIG.get('rtk', 'road_network_spacing_m', fallback="0.25")),
+    merge_radius_m=float(RTK_CONFIG.get('rtk', 'road_merge_radius_m', fallback="0.75")),
 )
 
 logging.basicConfig(
@@ -173,6 +176,12 @@ logging.basicConfig(
 )
 log = logging.getLogger("robot_agent")
 
+motion_lock = threading.RLock()
+joystick_service = None
+joystick_cancel_event = threading.Event()
+joystick_cancel_pending = False
+navigation_allowed = False
+motion_shutdown = False
 state_lock = threading.Lock()
 last_cmd_time = 0.0
 current_v = 0.0
@@ -244,7 +253,7 @@ GOAL_STATUS_LABELS = {
 def configure_local_ros_network() -> None:
     """Advertise a reachable local address for this single-host vehicle ROS graph."""
     master_uri = os.environ.get("ROS_MASTER_URI", "http://localhost:11311")
-    ros_ip = os.environ.get("DWC_ROS_IP", "127.0.0.1").strip() or "127.0.0.1"
+    ros_ip = os.environ.get("ROS_IP", "127.0.0.1").strip() or "127.0.0.1"
     os.environ.pop("ROS_HOSTNAME", None)
     os.environ["ROS_IP"] = ros_ip
     log.info(
@@ -256,7 +265,7 @@ def configure_local_ros_network() -> None:
 
 
 def load_config(config_path: Path) -> Tuple[str, str]:
-    parser = ConfigParser()
+    parser = ConfigParser(interpolation=None)
     parser.read(str(config_path), encoding="utf-8")
     server = parser.get("client", "server", fallback="").strip().rstrip("/")
     token = parser.get("client", "token", fallback="").strip()
@@ -282,36 +291,94 @@ def clamp(value: float, limit: float) -> float:
     return max(-limit, min(limit, value))
 
 
-def send_cmd_to_motor(v: float, w: float, require_subscriber: bool = True) -> int:
-    if cmd_vel_pub is None:
-        raise RuntimeError("ROS /cmd_vel Publisher 尚未初始化")
-    subscriber_count = cmd_vel_pub.get_num_connections()
-    if require_subscriber and subscriber_count <= 0:
-        raise RuntimeError("ROS /cmd_vel 没有订阅者，请检查 wheeltec_robot_node 是否运行")
-    twist = Twist()
-    twist.linear.x = v
-    twist.angular.z = w
-    cmd_vel_pub.publish(twist)
-    log.info(
-        "发布 /cmd_vel v=%.3f w=%.3f subscribers=%s",
-        v,
-        w,
-        subscriber_count,
-    )
-    return subscriber_count
+def send_cmd_to_motor(v: float, w: float, require_subscriber: bool = True,
+                      source: str = "web") -> int:
+    # Guard, joystick and output publication share one lock, including zeros.
+    with motion_lock:
+        if cmd_vel_pub is None:
+            raise RuntimeError("ROS /cmd_vel Publisher 尚未初始化")
+        subscribers = cmd_vel_pub.get_num_connections()
+        if motion_shutdown and (v != 0.0 or w != 0.0):
+            return subscribers
+        if source == "navigation" and (not navigation_allowed or joystick_cancel_pending):
+            return subscribers
+        if source not in {"joystick", "stop"} and joystick_service is not None:
+            if joystick_service.blocked():
+                return subscribers
+        if require_subscriber and subscribers <= 0:
+            raise RuntimeError("ROS /cmd_vel 没有订阅者，请检查 wheeltec_robot_node 是否运行")
+        twist = Twist()
+        twist.linear.x = v
+        twist.angular.z = w
+        cmd_vel_pub.publish(twist)
+        logger = log.info if source == "web" else log.debug
+        logger("发布 /cmd_vel source=%s v=%.3f w=%.3f subscribers=%s", source, v, w, subscribers)
+        return subscribers
+
+
+def stop_navigation_output() -> None:
+    # A cancelled route may not overwrite a joystick command with planner zeros.
+    if rtk_velocity_guard is not None:
+        rtk_velocity_guard.stop()
+    else:
+        send_cmd_to_motor(0.0, 0.0, require_subscriber=False, source="navigation")
+
+
+def remote_motion_blocked() -> bool:
+    return joystick_cancel_pending or (joystick_service is not None and joystick_service.blocked())
+
+
+def joystick_output(result: dict) -> None:
+    global navigation_allowed, joystick_cancel_pending, last_cmd_time, current_v, current_w
+    global rtk_goal_active
+    with motion_lock:
+        if result["takeover"]:
+            navigation_allowed = False
+            joystick_cancel_pending = True
+            if rtk_velocity_guard is not None:
+                rtk_velocity_guard.stop()
+            with rtk_state_lock:
+                rtk_goal_active = False
+            joystick_cancel_event.set()
+            log.info("手柄接管控制%s", "：A 急停" if result["estop"] else "")
+        send_cmd_to_motor(result["linear"], result["angular"], require_subscriber=False, source="joystick")
+        with state_lock:
+            last_cmd_time = 0.0
+            current_v, current_w = result["linear"], result["angular"]
+        if result["released"]:
+            log.info("手柄已停车并释放控制权；导航需重新下发")
+
+
+def joystick_cancel_loop() -> None:
+    global joystick_cancel_pending
+    while not rospy.is_shutdown():
+        if not joystick_cancel_event.wait(0.2):
+            continue
+        joystick_cancel_event.clear()
+        try:
+            if rtk_route_executor is not None:
+                rtk_route_executor.stop("手柄接管或急停")
+            cancel_navigation_goals()
+        except Exception:
+            log.exception("手柄接管时取消导航失败；导航速度出口保持关闭")
+        finally:
+            with motion_lock:
+                joystick_cancel_pending = joystick_cancel_event.is_set()
+
 
 
 def hard_stop() -> None:
     global current_v, current_w, last_output_w, last_output_w_time
-    with state_lock:
-        current_v = 0.0
-        current_w = 0.0
-        last_output_w = 0.0
-        last_output_w_time = time.monotonic()
-    if rtk_velocity_guard is not None:
-        rtk_velocity_guard.stop()
-    elif cmd_vel_pub is not None:
-        send_cmd_to_motor(0.0, 0.0, require_subscriber=False)
+    with motion_lock:
+        if joystick_service is not None:
+            joystick_service.inhibit()
+        with state_lock:
+            current_v = current_w = last_output_w = 0.0
+            last_output_w_time = time.monotonic()
+        if rtk_velocity_guard is not None:
+            rtk_velocity_guard.stop()
+        if cmd_vel_pub is not None:
+            send_cmd_to_motor(0.0, 0.0, require_subscriber=False, source="stop")
 
 
 def remember_sensor(name: str):
@@ -932,7 +999,7 @@ def start_mapping_process() -> dict:
         f"source {sh_quote(WHEELTEC_SETUP)} 2>/dev/null || true; "
         f"source {sh_quote(CARTOGRAPHER_SETUP)} 2>/dev/null || true; "
         "export ROS_MASTER_URI=${ROS_MASTER_URI:-http://localhost:11311}; "
-        "export ROS_IP=${DWC_ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
+        "export ROS_IP=${ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
         "trap 'kill 0' INT TERM EXIT; "
         f"roslaunch {sh_quote(str(SCAN_CONVERTER_LAUNCH))} scan_topic:=/scan & "
         "converter_pid=$!; "
@@ -1047,7 +1114,7 @@ def save_mapping_map(display_name: str) -> dict:
         f"source {sh_quote(ROS_SETUP)} 2>/dev/null || true; "
         f"source {sh_quote(WHEELTEC_SETUP)} 2>/dev/null || true; "
         "export ROS_MASTER_URI=${ROS_MASTER_URI:-http://localhost:11311}; "
-        "export ROS_IP=${DWC_ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
+        "export ROS_IP=${ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
         f"rosrun map_server map_saver -f {sh_quote(str(prefix))} map:=/map"
     )
     result = subprocess.run(["/bin/bash", "-lc", command], capture_output=True, text=True, timeout=20)
@@ -1134,10 +1201,10 @@ def current_rtk_local_pose() -> dict:
 
 
 def rtk_provider_status() -> dict:
-    mode = os.environ.get("DWC_RTK_CORRECTION_MODE", "external_dtu")
+    mode = RTK_CONFIG.get('rtk', 'correction_mode', fallback="external_dtu")
     credentials_configured = all(
-        os.environ.get(name)
-        for name in ("DWC_RTK_NTRIP_HOST", "DWC_RTK_NTRIP_PORT", "DWC_RTK_NTRIP_USERNAME", "DWC_RTK_NTRIP_PASSWORD")
+        RTK_CONFIG.get("rtk", name, fallback=None)
+        for name in ("ntrip_host", "ntrip_port", "ntrip_username", "ntrip_password")
     )
     runtime = {}
     if mode == "ntrip_client":
@@ -1162,7 +1229,7 @@ def rtk_provider_status() -> dict:
         except (OSError, ValueError, TypeError):
             runtime = {}
     return {
-        "provider": os.environ.get("DWC_RTK_PROVIDER", "qianxun_findcm"),
+        "provider": RTK_CONFIG.get('rtk', 'provider', fallback="qianxun_findcm"),
         "correctionMode": mode,
         "credentialsConfigured": credentials_configured if mode == "ntrip_client" else None,
         "credentialsLocation": "vehicle_only",
@@ -1422,14 +1489,13 @@ def start_navigation_process(map_name: str) -> dict:
         f"source {sh_quote(LIDAR_SETUP)} 2>/dev/null || true; "
         f"source {sh_quote(WHEELTEC_SETUP)} 2>/dev/null || true; "
         "export ROS_MASTER_URI=${ROS_MASTER_URI:-http://localhost:11311}; "
-        "export ROS_IP=${DWC_ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
+        "export ROS_IP=${ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
         "trap 'kill 0' INT TERM EXIT; "
         f"roslaunch {sh_quote(str(SCAN_CONVERTER_LAUNCH))} scan_topic:=/scan & "
         "converter_pid=$!; "
         "sleep 1; "
-        f"roslaunch turn_on_wheeltec_robot navigation.launch "
-        f"map_file:={sh_quote(str(yaml_path))} "
-        "start_base:=false start_lidar_driver:=false start_scan_converter:=false & "
+        f"roslaunch {sh_quote(str(SCRIPT_DIR / 'launch' / 'dwc_map_navigation.launch'))} "
+        f"map_file:={sh_quote(str(yaml_path))} & "
         "navigation_pid=$!; wait $navigation_pid"
     )
     proc = subprocess.Popen(
@@ -1484,7 +1550,7 @@ def start_rtk_navigation_process() -> dict:
         f"source {sh_quote(LIDAR_SETUP)} 2>/dev/null || true; "
         f"source {sh_quote(WHEELTEC_SETUP)} 2>/dev/null || true; "
         "export ROS_MASTER_URI=${ROS_MASTER_URI:-http://localhost:11311}; "
-        "export ROS_IP=${DWC_ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
+        "export ROS_IP=${ROS_IP:-127.0.0.1}; unset ROS_HOSTNAME; "
         "trap 'kill 0' INT TERM EXIT; "
         f"roslaunch {sh_quote(str(SCAN_CONVERTER_LAUNCH))} scan_topic:={sh_quote(RTK_SCAN_TOPIC)} & "
         "converter_pid=$!; sleep 1; "
@@ -1550,7 +1616,10 @@ def publish_navigation_goal(x: float, y: float, yaw: float) -> int:
     pose.pose.position.z = 0.0
     pose.pose.orientation.z = math.sin(yaw / 2.0)
     pose.pose.orientation.w = math.cos(yaw / 2.0)
-    simple_goal_pub.publish(pose)
+    with motion_lock:
+        if not navigation_allowed or remote_motion_blocked():
+            raise RuntimeError("手柄已接管或导航已取消，请重新下发导航指令")
+        simple_goal_pub.publish(pose)
     subscribers = simple_goal_pub.get_num_connections()
     log.info(
         "发布 /move_base_simple/goal x=%.3f y=%.3f yaw=%.3f subscribers=%s",
@@ -1636,7 +1705,10 @@ def publish_rtk_navigation_goal(longitude: float, latitude: float, yaw: float) -
         last_cmd_time = 0.0
     rtk_velocity_guard.arm()
     try:
-        simple_goal_pub.publish(pose)
+        with motion_lock:
+            if not navigation_allowed or remote_motion_blocked():
+                raise RuntimeError("手柄已接管或导航已取消，请重新下发导航指令")
+            simple_goal_pub.publish(pose)
     except Exception:
         rtk_velocity_guard.stop()
         raise
@@ -1787,6 +1859,8 @@ def watchdog_loop() -> None:
     global last_cmd_time
     while not rospy.is_shutdown():
         time.sleep(0.05)
+        if joystick_service is not None:
+            joystick_service.check_watchdog()
         if rtk_velocity_guard is not None:
             rtk_velocity_guard.check_timeout()
         should_stop = False
@@ -1800,9 +1874,64 @@ def watchdog_loop() -> None:
 
 
 def execute_command(command: dict) -> dict:
+    global navigation_allowed
+    kind = command.get("type")
+    if kind == "joystick_status":
+        return {"type": "joystick_status", "ok": True,
+                "joystick": joystick_service.snapshot() if joystick_service is not None else None}
+    if kind == "cmd_vel":
+        with motion_lock:
+            if remote_motion_blocked():
+                return {"type": "ack", "ok": False, "error": "手柄正在控制或急停，远程驾驶暂不可用"}
+            navigation_allowed = False
+            return _execute_command(command)
+    if kind in {"stop", "power_off", "nav_stop", "rtk_nav_stop", "rtk_route_stop"}:
+        with motion_lock:
+            navigation_allowed = False
+            if joystick_service is not None:
+                joystick_service.inhibit()
+        return _execute_command(command)
+    if kind in {"nav_start", "nav_goal", "rtk_nav_start", "rtk_nav_goal",
+                "rtk_route_start", "rtk_route_resume", "nav_global_localization"}:
+        with motion_lock:
+            if remote_motion_blocked():
+                return {"type": "ack", "ok": False, "error": "手柄正在控制或急停，导航暂不可用"}
+            navigation_allowed = True
+    return _execute_command(command)
+
+
+def _execute_command(command: dict) -> dict:
     global current_v, current_w, last_cmd_time, mapping_paused, last_output_w, last_output_w_time
     command_type = command.get("type")
     now = int(time.time())
+    if command_type == "camera_ptz":
+        try:
+            from camera_onvif import camera_from_config
+            payload = camera_from_config().move(
+                command.get("action", "status"), continuous=bool(command.get("continuous", False)),
+                control_id=command.get("control_id"), sequence=int(command.get("sequence", 0)),
+            )
+            return {"type": "ack", "ok": True, **payload, "ts": now}
+        except Exception as exc:
+            return {"type": "ack", "ok": False, "error": str(exc), "ts": now}
+    if command_type == "webrtc_depth_start":
+        try:
+            from camera_webrtc import start_depth_webrtc
+            return start_depth_webrtc()
+        except Exception as exc:
+            return {"type": "webrtc_offer", "ok": False, "error": str(exc), "ts": now}
+    if command_type == "webrtc_depth_answer":
+        try:
+            from camera_webrtc import submit_depth_webrtc_answer
+            return submit_depth_webrtc_answer(str(command.get("sdp", "")))
+        except Exception as exc:
+            return {"type": "webrtc_answer_applied", "ok": False, "error": str(exc), "ts": now}
+    if command_type == "webrtc_depth_stop":
+        try:
+            from camera_webrtc import stop_depth_webrtc
+            return stop_depth_webrtc()
+        except Exception as exc:
+            return {"type": "webrtc_stopped", "ok": False, "error": str(exc), "ts": now}
     if command_type == "ping":
         return {
             "type": "pong",
@@ -1831,6 +1960,28 @@ def execute_command(command: dict) -> dict:
             "subscribers": cmd_vel_pub.get_num_connections() if cmd_vel_pub is not None else 0,
             "ts": now,
         }
+    if command_type == "power_off":
+        if command.get("confirm") != "POWER_OFF":
+            return {"type": "ack", "ok": False, "error": "关机指令缺少确认标记", "ts": now}
+        with state_lock:
+            last_cmd_time = 0.0
+        hard_stop()
+        try:
+            stop_navigation_process()
+        except Exception as exc:
+            log.warning("关机前停止导航失败: %s", exc)
+        try:
+            result = subprocess.run(
+                ["sudo", "-n", POWER_OFF_SCRIPT],
+                capture_output=True, text=True, timeout=10,
+            )
+        except Exception as exc:
+            return {"type": "ack", "ok": False, "error": f"关机脚本执行失败: {exc}", "ts": now}
+        if result.returncode != 0:
+            detail = (result.stderr or result.stdout or "").strip()[-300:]
+            return {"type": "ack", "ok": False, "error": f"关机脚本执行失败: {detail or result.returncode}", "ts": now}
+        log.warning("收到平台关机指令，%s 秒后关机", POWER_OFF_DELAY_SECONDS)
+        return {"type": "ack", "ok": True, "power_off_in": POWER_OFF_DELAY_SECONDS, "ts": now}
     if command_type == "cmd_vel":
         if rtk_velocity_guard is not None:
             with rtk_velocity_guard.lock:
@@ -2421,7 +2572,10 @@ async def control_session(url: str, token: str) -> None:
                             if not response.get("ok"):
                                 result["error"] = response.get("error") or "command_failed"
                         except Exception as exc:
-                            if command.get("type") not in {"recognition_control", "recognition_status", "ping"}:
+                            if command.get("type") not in {
+                                "recognition_control", "recognition_status", "ping",
+                                "webrtc_depth_start", "webrtc_depth_answer", "webrtc_depth_stop",
+                            }:
                                 hard_stop()
                             result = {
                                 "type": "result",
@@ -2601,7 +2755,7 @@ async def media_loop(url: str, token: str) -> None:
 
 def init_ros() -> None:
     global cmd_vel_pub, simple_goal_pub, initial_pose_pub, cancel_goal_pub
-    global rtk_velocity_guard
+    global rtk_velocity_guard, joystick_service
     global global_localization_client, nomotion_update_client, from_ll_client, tf_buffer, tf_listener
     global rtk_route_executor
     configure_local_ros_network()
@@ -2609,9 +2763,14 @@ def init_ros() -> None:
     install_heading(RTK_IMU_TOPIC)
     cmd_vel_pub = rospy.Publisher("/cmd_vel", Twist, queue_size=1)
     rtk_velocity_guard = RtkVelocityGuard(
-        lambda v, w: send_cmd_to_motor(v, w, require_subscriber=False))
+        lambda v, w: send_cmd_to_motor(v, w, require_subscriber=False, source="navigation"),
+        lock=motion_lock)
     rospy.Subscriber(RAW_TOPIC, Twist,
                      lambda msg: rtk_velocity_guard.command(msg.linear.x, msg.angular.z),
+                     queue_size=1, tcp_nodelay=True)
+    rospy.Subscriber("/dwc/map_cmd_vel", Twist,
+                     lambda msg: send_cmd_to_motor(msg.linear.x, msg.angular.z,
+                                                        require_subscriber=False, source="navigation"),
                      queue_size=1, tcp_nodelay=True)
     simple_goal_pub = rospy.Publisher("/move_base_simple/goal", PoseStamped, queue_size=1)
     initial_pose_pub = rospy.Publisher("/initialpose", PoseWithCovarianceStamped, queue_size=1)
@@ -2641,7 +2800,7 @@ def init_ros() -> None:
         read_goal_status=current_navigation_goal_status,
         read_health=RTK_TRACKER.snapshot,
         cancel_goal=cancel_navigation_goals,
-        hard_stop=hard_stop,
+        hard_stop=stop_navigation_output,
         straight_spacing_m=RTK_ROUTE_STRAIGHT_SPACING_M,
         turn_spacing_m=RTK_ROUTE_TURN_SPACING_M,
         turn_threshold_deg=RTK_ROUTE_TURN_THRESHOLD_DEG,
@@ -2667,6 +2826,14 @@ def init_ros() -> None:
             log.warning("ROS 图中可见的 cmd_vel 话题: %s", cmd_topics or "无")
         except Exception as exc:
             log.warning("读取 ROS 话题图失败: %s", exc)
+    joystick_status_pub = rospy.Publisher("/dwc/joystick_status", String, queue_size=1, latch=True)
+    joystick_service = JoystickService(
+        JoystickSettings.from_file(SCRIPT_DIR / "joystick.conf"), output=joystick_output,
+        status=lambda value: joystick_status_pub.publish(String(data=json.dumps(value))),
+        lock=motion_lock)
+    threading.Thread(target=joystick_cancel_loop, name="joystick-cancel-navigation", daemon=True).start()
+    joystick_service.start()
+    rospy.on_shutdown(joystick_service.close)
     threading.Thread(target=watchdog_loop, name="control-watchdog", daemon=True).start()
     threading.Thread(
         target=subscribe_rtk_gga_when_available,
@@ -2683,6 +2850,9 @@ async def run_agent(server: str, token: str) -> None:
     loop = asyncio.get_running_loop()
 
     def request_shutdown() -> None:
+        global motion_shutdown
+        with motion_lock:
+            motion_shutdown = True
         hard_stop()
         shutdown_event.set()
 
@@ -2711,6 +2881,8 @@ def main() -> None:
     try:
         asyncio.run(run_agent(server, token))
     finally:
+        if joystick_service is not None:
+            joystick_service.close()
         stop_navigation_process()
         hard_stop()
 

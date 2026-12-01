@@ -947,7 +947,7 @@ export default function PatrolNavigation() {
             <CameraFeed device={selectedDevice} label="可见光摄像头" view="color" />
           </CockpitPanel>
           <CockpitPanel title="双目深度图" code="DEPTH" meta="02">
-            <CameraFeed device={selectedDevice} label="双目深度图" view="depth" />
+            <CameraFeed device={selectedDevice} label="双目深度图" view="depth" lowLatency />
           </CockpitPanel>
           <CockpitPanel title="激光雷达" code="LIDAR" meta="03">
             <CameraFeed device={selectedDevice} label="C16 16线点云" view="lidar" />

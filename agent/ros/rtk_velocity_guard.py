@@ -8,10 +8,10 @@ RAW_TOPIC = "/rtk/nav_cmd_vel"
 
 
 class RtkVelocityGuard:
-    def __init__(self, publish, clock=time.monotonic):
+    def __init__(self, publish, clock=time.monotonic, lock=None):
         self.publish = publish
         self.clock = clock
-        self.lock = threading.RLock()
+        self.lock = lock if lock is not None else threading.RLock()
         self.enabled = False
         self.last_time = None
         self.angular = 0.0

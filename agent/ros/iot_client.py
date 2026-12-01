@@ -82,17 +82,15 @@ _BATTERY_VOLTAGE_MIN = 18.0   # 3.0V/cell × 6，放电截止
 _BATTERY_VOLTAGE_MAX = 25.2   # 4.2V/cell × 6，满电
 HTTP_TIMEOUT_SEC = 5
 FAILED_REPORT_RETRY_SEC = 5
-GPS_TOPIC = os.environ.get("DWC_GPS_TOPIC", "/gps/fix").strip() or "/gps/fix"
-GPS_STALE_SEC = max(1.0, float(os.environ.get("DWC_GPS_STALE_SEC", "10")))
-USE_SYSTEM_PROXY = os.environ.get("DWC_USE_SYSTEM_PROXY", "0").strip().lower() in {
-    "1", "true", "yes", "on"
-}
+GPS_TOPIC = "/gps/fix"
+GPS_STALE_SEC = 10.0
+USE_SYSTEM_PROXY = False
 
 
 def configure_local_ros_network() -> None:
     """Advertise a reachable local address for this single-host vehicle ROS graph."""
     master_uri = os.environ.get("ROS_MASTER_URI", "http://localhost:11311")
-    ros_ip = os.environ.get("DWC_ROS_IP", "127.0.0.1").strip() or "127.0.0.1"
+    ros_ip = os.environ.get("ROS_IP", "127.0.0.1").strip() or "127.0.0.1"
     os.environ.pop("ROS_HOSTNAME", None)
     os.environ["ROS_IP"] = ros_ip
     log.info(
@@ -246,7 +244,7 @@ def init_ros_subscribers() -> bool:
         rospy.Subscriber("/robot_charging_flag", RosBool, _on_charging_flag, queue_size=1)
         rospy.Subscriber("/robot_charging_current", RosFloat32, _on_charging_current, queue_size=1)
 
-        # GPS（默认 /gps/fix，可通过 DWC_GPS_TOPIC 覆盖）
+        # GPS（默认 /gps/fix，由 iot_client.conf 的 gps_topic 配置）
         rospy.Subscriber(GPS_TOPIC, NavSatFix, _on_gps_fix, queue_size=1)
 
         # 底盘状态（由 turn_on_wheeltec_robot.launch 提供）
@@ -783,7 +781,7 @@ def load_config() -> Dict[str, Any]:
     parser.add_argument("--config",    default=str(CONFIG_FILE), help="配置文件路径")
     args = parser.parse_args()
 
-    cfg = configparser.ConfigParser()
+    cfg = configparser.ConfigParser(interpolation=None)
     config_path = Path(args.config)
     if config_path.exists():
         cfg.read(config_path, encoding="utf-8")
@@ -791,6 +789,11 @@ def load_config() -> Dict[str, Any]:
 
     def _get(key: str, default: str = "") -> str:
         return cfg.get("client", key, fallback=default).strip()
+
+    global GPS_TOPIC, GPS_STALE_SEC, USE_SYSTEM_PROXY
+    GPS_TOPIC = _get("gps_topic", "/gps/fix") or "/gps/fix"
+    GPS_STALE_SEC = max(1.0, float(_get("gps_stale_sec", "10")))
+    USE_SYSTEM_PROXY = _get("use_system_proxy", "0").lower() in {"1", "true", "yes", "on"}
 
     server   = args.server   or _get("server")
     token    = args.token    or _get("token")

@@ -36,7 +36,7 @@ function Panel({ title, code, meta, className = '', children, onMetaClick }) {
   )
 }
 
-function DevicePanel({ devices, selectedDevice, onSelect, onOpenCockpit, onMetaClick }) {
+function DevicePanel({ devices, selectedDevice, onSelect, onOpenCockpit, onMetaClick, onPowerOff, poweringOff }) {
   return (
     <Panel title="无人设备状态" code="DEVICE STATUS" meta={`${devices.length} 台`} className="device-panel" onMetaClick={onMetaClick}>
       <div className="device-scroll">
@@ -48,6 +48,8 @@ function DevicePanel({ devices, selectedDevice, onSelect, onOpenCockpit, onMetaC
             selected={selectedDevice?.id === device.id}
             onClick={() => onSelect(device)}
             onDoubleClick={() => onOpenCockpit(device)}
+            onPowerOff={onPowerOff}
+            poweringOff={Boolean(poweringOff[device.id])}
           />
         ))}
       </div>
@@ -70,7 +72,7 @@ function TaskPanel({ tasks, onView, onStart, onDelete, busyTask, onMetaClick }) 
                 <span>巡检点位<b>{task.point_count ?? 0} 个</b></span>
                 <span>线路名称<b>{task.route_name || '--'}</b></span>
                 <span>线路长度<b>{formatDistance(task.route_distance)}</b></span>
-                <span>GPS 轨迹<b>{task.gps_track?.length || 0} 个</b></span>
+                <span>GPS 轨迹<b>{task.gps_track_count ?? task.gps_track?.length ?? 0} 个</b></span>
               </div>
               <div className="task-actions">
                 <button onClick={() => onView(task)}>查看</button>
@@ -93,7 +95,7 @@ function VideoCard({ device, onClick }) {
       <div className="video-card-head"><strong>{device.name}</strong><span className={online ? 'online' : 'offline'}>{online ? 'LIVE' : 'OFFLINE'}</span></div>
       <div className="video-frame">
         {online && !failed ? (
-          <img src={`/api/devices/${device.id}/camera/stream`} alt={`${device.name}实时画面`} onError={() => setFailed(true)} />
+          <img loading="lazy" decoding="async" src={`/api/devices/${device.id}/camera/stream`} alt={`${device.name}实时画面`} onError={() => setFailed(true)} />
         ) : (
           <div className="video-placeholder"><span className="camera-reticle" /><b>{failed ? '视频流连接失败' : '设备当前离线'}</b></div>
         )}
@@ -156,6 +158,35 @@ function WarningList() {
   )
 }
 
+function PowerOffDialog({ device, busy, error, onCancel, onConfirm }) {
+  const [typedName, setTypedName] = useState('')
+  const [acknowledged, setAcknowledged] = useState(false)
+  const ready = typedName.trim() === device.name && acknowledged && !busy
+  return (
+    <div className="overview-modal-backdrop" onMouseDown={() => !busy && onCancel()}>
+      <div className="overview-confirm power-confirm" onMouseDown={event => event.stopPropagation()}>
+        <span className="confirm-icon">!</span>
+        <h2>远程关机</h2>
+        <p>即将关闭“{device.name}”。关机后网页无法再控制该车，<b>只能到现场按电源键开机</b>。</p>
+        <p>关机前会先停车并停止导航；该车正在录像时平台会拒绝关机。</p>
+        <label className="power-confirm-check">
+          <input type="checkbox" checked={acknowledged} disabled={busy} onChange={event => setAcknowledged(event.target.checked)} />
+          我已确认车辆处于安全位置，且现场有人可以重新开机
+        </label>
+        <label className="power-confirm-input">
+          请输入设备名称 <b>{device.name}</b> 以确认
+          <input value={typedName} disabled={busy} autoFocus placeholder={device.name} onChange={event => setTypedName(event.target.value)} onKeyDown={event => { if (event.key === 'Enter' && ready) onConfirm() }} />
+        </label>
+        {error && <p className="power-confirm-error">{error}</p>}
+        <div>
+          <button disabled={busy} onClick={onCancel}>取消</button>
+          <button className="danger" disabled={!ready} onClick={onConfirm}>{busy ? '发送中…' : '确认关机'}</button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function EmptyState({ text }) {
   return <div className="overview-empty"><span>◇</span><p>{text}</p></div>
 }
@@ -169,8 +200,16 @@ function Dashboard() {
   const [error, setError] = useState('')
   const [deleteTask, setDeleteTask] = useState(null)
   const [busyTask, setBusyTask] = useState(null)
+  const [powerTarget, setPowerTarget] = useState(null)
+  const [powerBusy, setPowerBusy] = useState(false)
+  const [powerError, setPowerError] = useState('')
+  const [poweringOff, setPoweringOff] = useState({})
+  const [notice, setNotice] = useState('')
+  const refreshBusyRef = useRef(false)
 
   const fetchOverview = useCallback(async () => {
+    if (document.visibilityState === 'hidden' || refreshBusyRef.current) return
+    refreshBusyRef.current = true
     try {
       const [deviceResponse, taskResponse] = await Promise.all([authFetch('/api/devices'), authFetch('/api/patrol/tasks')])
       if (!deviceResponse.ok || !taskResponse.ok) throw new Error('监控数据请求失败')
@@ -183,15 +222,60 @@ function Dashboard() {
       console.error(requestError)
       setError('部分实时数据暂时无法获取')
     } finally {
+      refreshBusyRef.current = false
       setLoading(false)
     }
   }, [])
 
   useEffect(() => {
     fetchOverview()
-    const timer = setInterval(fetchOverview, 5000)
-    return () => clearInterval(timer)
+    const timer = setInterval(fetchOverview, 8000)
+    const handleVisibility = () => { if (document.visibilityState === 'visible') fetchOverview() }
+    document.addEventListener('visibilitychange', handleVisibility)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', handleVisibility)
+    }
   }, [fetchOverview])
+
+  useEffect(() => {
+    setPoweringOff(current => {
+      const now = Date.now()
+      const next = Object.fromEntries(Object.entries(current).filter(([id, startedAt]) => {
+        const device = devices.find(item => String(item.id) === id)
+        return device?.control_connected && now - startedAt < 120000
+      }))
+      return Object.keys(next).length === Object.keys(current).length ? current : next
+    })
+  }, [devices])
+
+  const openPowerOff = device => {
+    setPowerError('')
+    setPowerTarget(device)
+  }
+
+  const confirmPowerOff = async () => {
+    if (!powerTarget) return
+    setPowerBusy(true)
+    setPowerError('')
+    try {
+      const response = await authFetch('/api/robot-control/power_off', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ robotId: powerTarget.id, confirmName: powerTarget.name }),
+      })
+      const data = await response.json().catch(() => ({}))
+      if (!response.ok || !data.ok) throw new Error(data.detail || '关机指令发送失败')
+      setPoweringOff(current => ({ ...current, [powerTarget.id]: Date.now() }))
+      setNotice(`已向“${powerTarget.name}”发送关机指令，约 ${data.powerOffIn ?? 5} 秒后关机`)
+      setPowerTarget(null)
+    } catch (powerOffError) {
+      console.error(powerOffError)
+      setPowerError(powerOffError.message || '关机指令发送失败')
+    } finally {
+      setPowerBusy(false)
+    }
+  }
 
   const onlineCount = useMemo(() => devices.filter(device => device.status === 'online').length, [devices])
   const warningCount = useMemo(() => devices.filter(device => device.status === 'warning').length, [devices])
@@ -234,7 +318,7 @@ function Dashboard() {
       <div className="dashboard-ambient" />
       <div className="overview-status-bar">
         <span><i className="online" />系统运行正常</span><span>设备在线 <b>{onlineCount}/{devices.length}</b></span><span>设备告警 <b className={warningCount ? 'warn' : ''}>{warningCount}</b></span><span>任务执行中 <b>{tasks.filter(task => task.status === 'running').length}</b></span>
-        {loading && <span className="overview-sync">实时数据同步中...</span>}{error && <span className="overview-error">{error}</span>}
+        {loading && <span className="overview-sync">实时数据同步中...</span>}{error && <span className="overview-error">{error}</span>}{notice && <span className="overview-sync">{notice}</span>}
       </div>
 
       <div className="dashboard-grid">
@@ -245,6 +329,8 @@ function Dashboard() {
             onSelect={setSelectedDevice}
             onOpenCockpit={device => navigate(`/device-cockpit/${device.id}`)}
             onMetaClick={() => navigate('/devices')}
+            onPowerOff={openPowerOff}
+            poweringOff={poweringOff}
           />
           <TaskPanel tasks={tasks} onView={viewTask} onStart={startTask} onDelete={setDeleteTask} busyTask={busyTask} onMetaClick={() => navigate('/patrol/tasks')} />
         </div>
@@ -275,6 +361,16 @@ function Dashboard() {
             <div><button onClick={() => setDeleteTask(null)}>取消</button><button className="danger" disabled={busyTask === deleteTask.id} onClick={confirmDelete}>确认删除</button></div>
           </div>
         </div>
+      )}
+      {powerTarget && (
+        <PowerOffDialog
+          key={powerTarget.id}
+          device={powerTarget}
+          busy={powerBusy}
+          error={powerError}
+          onCancel={() => setPowerTarget(null)}
+          onConfirm={confirmPowerOff}
+        />
       )}
     </div>
   )

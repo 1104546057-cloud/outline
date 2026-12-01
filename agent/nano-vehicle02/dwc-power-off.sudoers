@@ -1,0 +1,2 @@
+# Allow nano to run only the DevicesWebControl remote power-off helper without a password.
+nano ALL=(root) NOPASSWD: /usr/local/sbin/dwc-power-off

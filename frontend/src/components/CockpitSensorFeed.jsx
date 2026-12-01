@@ -33,7 +33,7 @@ export function CockpitPanel({ title, code, meta, className = '', children }) {
   )
 }
 
-export function CameraFeed({ device, label, view = null, unavailableText = '', simulated = false, large = false, refreshKey = 0, onStatusChange, lowLatency = false }) {
+function LegacyCameraFeed({ device, label, view = null, unavailableText = '', simulated = false, large = false, refreshKey = 0, onStatusChange, lowLatency = false }) {
   const [status, setStatus] = useState('loading')
   const imageRef = useRef(null)
   const streamEnabled = Boolean(view)
@@ -164,4 +164,94 @@ export function CameraFeed({ device, label, view = null, unavailableText = '', s
       </div>
     </div>
   )
+}
+
+function WebRTCDepthFeed({ device, label, refreshKey = 0, onStatusChange, ...props }) {
+  const [status, setStatus] = useState('loading')
+  const [fallback, setFallback] = useState(false)
+  const videoRef = useRef(null)
+  const connectedRef = useRef(false)
+
+  useEffect(() => {
+    if (!device || device.status !== 'online' || !window.RTCPeerConnection) {
+      setFallback(true)
+      return undefined
+    }
+    const peer = new RTCPeerConnection({
+      iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+    })
+    let cancelled = false
+    const fail = () => {
+      if (!cancelled) { setStatus('error'); setFallback(true) }
+    }
+    const waitForIce = () => new Promise(resolve => {
+      if (peer.iceGatheringState === 'complete') { resolve(); return }
+      const done = () => {
+        if (peer.iceGatheringState === 'complete') {
+          peer.removeEventListener('icegatheringstatechange', done)
+          resolve()
+        }
+      }
+      peer.addEventListener('icegatheringstatechange', done)
+      window.setTimeout(resolve, 7000)
+    })
+    peer.ontrack = event => {
+      const video = videoRef.current
+      if (!video) return
+      video.srcObject = event.streams[0]
+      video.play().catch(() => {})
+      connectedRef.current = true
+      setStatus('streaming')
+    }
+    peer.onconnectionstatechange = () => {
+      if (peer.connectionState === 'failed') fail()
+      if (peer.connectionState === 'connected') { connectedRef.current = true; setStatus('streaming') }
+    }
+    ;(async () => {
+      try {
+        const started = await authFetch(`/api/devices/${device.id}/camera/webrtc/start`, { method: 'POST' })
+        const offer = await started.json()
+        if (!started.ok || !offer.sdp) throw new Error(offer.detail || 'WebRTC 信令失败')
+        await peer.setRemoteDescription({ type: 'offer', sdp: offer.sdp })
+        const answer = await peer.createAnswer()
+        await peer.setLocalDescription(answer)
+        await waitForIce()
+        const accepted = await authFetch(`/api/devices/${device.id}/camera/webrtc/answer`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ type: 'answer', sdp: peer.localDescription.sdp }),
+        })
+        if (!accepted.ok) {
+          const body = await accepted.json().catch(() => ({}))
+          throw new Error(body.detail || 'WebRTC 应答失败')
+        }
+      } catch { fail() }
+    })()
+    const fallbackTimer = window.setTimeout(() => {
+      if (!cancelled && !connectedRef.current) fail()
+    }, 20000)
+    return () => {
+      cancelled = true
+      window.clearTimeout(fallbackTimer)
+      peer.close()
+      authFetch(`/api/devices/${device.id}/camera/webrtc/stop`, {
+        method: 'POST', keepalive: true,
+      }).catch(() => {})
+    }
+  }, [device?.id, device?.status, refreshKey])
+
+  useEffect(() => { onStatusChange?.(status) }, [onStatusChange, status])
+  if (fallback) return <LegacyCameraFeed device={device} label={label} refreshKey={refreshKey} onStatusChange={onStatusChange} {...props} lowLatency />
+  return (
+    <div className={`cockpit-camera ${props.large ? 'large' : ''}`}>
+      {device?.status === 'online' ? <video ref={videoRef} autoPlay muted playsInline /> : <div className="cockpit-camera-empty"><strong>设备当前离线</strong></div>}
+      <div className="cockpit-camera-scan" />
+      <div className="cockpit-camera-label"><span>{label}</span><b className={status}>{status === 'streaming' ? 'WEBRTC' : 'CONNECTING'}</b></div>
+    </div>
+  )
+}
+
+export function CameraFeed(props) {
+  if (props.lowLatency && props.view === 'depth' && !props.simulated) return <WebRTCDepthFeed {...props} />
+  return <LegacyCameraFeed {...props} />
 }

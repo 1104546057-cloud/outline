@@ -1,10 +1,10 @@
 """RTK-only world-yaw alignment. Never rotate body-frame gyro/acceleration."""
 import json
 import math
-import os
 import time
 import copy
 from pathlib import Path
+from configparser import ConfigParser
 
 ALIGNED_TOPIC = '/rtk/imu_aligned'
 _offset = None
@@ -27,8 +27,10 @@ def install_heading(raw_topic):
     from sensor_msgs.msg import Imu
     global _offset, _error
     try:
-        _offset = load_alignment(os.environ.get('DWC_RTK_HEADING_FILE',
-                                                 str(Path(__file__).resolve().parent / 'rtk' / 'rtk-heading.json')),
+        config = ConfigParser(interpolation=None)
+        with (Path(__file__).resolve().parent / "rtk.conf").open(encoding="utf-8") as config_file:
+            config.read_file(config_file)
+        _offset = load_alignment(config.get('rtk', 'heading_file', fallback=str(Path(__file__).resolve().parent / 'rtk' / 'rtk-heading.json')),
                                  Path('/proc/sys/kernel/random/boot_id').read_text().strip())
         _error = ''
     except (OSError, ValueError, KeyError, TypeError) as exc:

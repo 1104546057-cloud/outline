@@ -1,0 +1,12 @@
+[Unit]
+Description=Wheeltec Boot Time Synchronization
+Wants=network-online.target
+After=network-online.target NetworkManager-wait-online.service
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/wheeltec-time-sync
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

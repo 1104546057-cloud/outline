@@ -1,0 +1,17 @@
+[Unit]
+Description=DevicesWebControl Robot Control Server (ROS1)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/bin/bash -c 'source /opt/ros/noetic/setup.bash && source /home/wheeltec/wheeltec_robot/devel/setup.bash 2>/dev/null; exec python3 /home/wheeltec/Dong/DevicesWebControl/robot_control_server.py'
+WorkingDirectory=/home/wheeltec/Dong/DevicesWebControl/
+Restart=always
+RestartSec=3
+User=wheeltec
+Group=wheeltec
+Environment="ROS_MASTER_URI=http://localhost:11311"
+
+[Install]
+WantedBy=multi-user.target

@@ -24,9 +24,13 @@ def load_registry():
 
 def resolve_device(device_id=None):
     devices, default_id = load_registry()
-    target_id = device_id or default_id
+    if device_id and str(device_id) in devices:
+        return devices[str(device_id)]
+    target_id = default_id if (device_id is None or str(device_id) not in devices) else device_id
     if not target_id or target_id not in devices:
-        raise HTTPException(status_code=404, detail=f"recognition device not found: {target_id}")
+        if devices:
+            return next(iter(devices.values()))
+        raise HTTPException(status_code=404, detail=f"recognition device not found: {device_id or target_id}")
     return devices[target_id]
 
 

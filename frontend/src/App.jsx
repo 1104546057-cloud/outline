@@ -11,7 +11,6 @@ import ClusterManagement from './pages/ClusterManagement'
 import ClusterControl from './pages/ClusterControl'
 import LiveVideo from './pages/LiveVideo'
 import VideoAnalysis from './pages/VideoAnalysis'
-import PlaceholderPage from './pages/PlaceholderPage'
 import PatrolAreas from './pages/PatrolAreas'
 import PatrolPoints from './pages/PatrolPoints'
 import PatrolRoutes from './pages/PatrolRoutes'
@@ -21,6 +20,7 @@ import PatrolResults from './pages/PatrolResults'
 import PatrolNavigation from './pages/PatrolNavigation'
 import IndoorMapManagement from './pages/IndoorMapManagement'
 import RemoteAccess from './pages/RemoteAccess'
+import StatisticsAnalysis from './pages/StatisticsAnalysis'
 import './styles/SubpageTheme.css'
 
 /**
@@ -96,7 +96,7 @@ function App() {
           <Route path="patrol/routes" element={<Navigate to="/patrol/outdoor/routes" replace />} />
           <Route path="patrol/navigation" element={<Navigate to="/patrol/indoor/navigation" replace />} />
           <Route path="video-analysis" element={<VideoAnalysis />} />
-          <Route path="statistics-analysis" element={<PlaceholderPage title="数据统计研判" description="综合数据统计与趋势研判模块正在建设中" icon="◇" />} />
+          <Route path="statistics-analysis" element={<StatisticsAnalysis />} />
         </Route>
 
         {/* 其他路径重定向到登录 */}

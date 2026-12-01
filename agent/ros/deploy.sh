@@ -29,7 +29,7 @@ if [ ! -d "$WORK_DIR" ]; then
   exit 1
 fi
 
-REQUIRED_FILES="iot_client.conf iot_client.py robot_control_server.py rtk_navigation_core.py rtk_road_network.py rtk_route_executor.py rtk_heading.py rtk_velocity_guard.py ros_camera_server.py rosconsole_camera.config start_camera.sh launch/dwc_pointcloud_scan.launch launch/dwc_cartographer_2d.launch launch/dwc_rtk_navigation.launch cartographer/dwc_2d_mapping.lua rtk/rtk_navsat.yaml rtk/rtk_global_ekf.yaml rtk/rtk_costmap_common.yaml rtk/rtk_global_costmap.yaml rtk/rtk_local_costmap.yaml rtk/rtk_move_base.yaml rtk/findcm.env.example systemd/wheeltec-time-sync"
+REQUIRED_FILES="joystick_control.py joystick.conf launch/dwc_map_navigation.launch robot_control.conf camera.conf rtk.conf dai-control.conf gun-camera.conf iot_client.conf iot_client.py robot_control_server.py rtk_navigation_core.py rtk_road_network.py rtk_route_executor.py rtk_heading.py rtk_velocity_guard.py ros_camera_server.py rosconsole_camera.config start_camera.sh launch/dwc_pointcloud_scan.launch launch/dwc_cartographer_2d.launch launch/dwc_rtk_navigation.launch cartographer/dwc_2d_mapping.lua rtk/rtk_navsat.yaml rtk/rtk_global_ekf.yaml rtk/rtk_costmap_common.yaml rtk/rtk_global_costmap.yaml rtk/rtk_local_costmap.yaml rtk/rtk_move_base.yaml systemd/wheeltec-time-sync"
 
 MISSING_FILES=""
 for file in $REQUIRED_FILES; do
@@ -131,8 +131,6 @@ echo ">>> 5. 授权并配置服务..."
 
 echo ">> 5.0 安装有界时间同步辅助脚本..."
 sudo install -m 0755 "$WORK_DIR/systemd/wheeltec-time-sync" /usr/local/sbin/wheeltec-time-sync
-sudo install -d -m 0750 -o root -g ${RUN_USER} /etc/devices-web-control
-sudo install -m 0640 -o root -g ${RUN_USER} "$WORK_DIR/rtk/findcm.env.example" /etc/devices-web-control/rtk.env.example
 
 echo ">> 5.1 将用户加入硬件访问组 (dialout, video, i2c)..."
 sudo usermod -aG dialout,video,i2c ${RUN_USER} || echo "警告: 组分配可能未完全成功，请检查系统组。"
@@ -162,8 +160,6 @@ User=${RUN_USER}
 Group=${RUN_USER}
 Environment="ROS_MASTER_URI=http://localhost:11311"
 Environment="ROS_IP=127.0.0.1"
-EnvironmentFile=-/etc/devices-web-control/rtk.env
-EnvironmentFile=-/etc/devices-web-control/dai-control.env
 
 [Install]
 WantedBy=multi-user.target
@@ -205,9 +201,6 @@ Type=simple
 WorkingDirectory=${WORK_DIR}
 Environment="ROS_MASTER_URI=http://localhost:11311"
 Environment="ROS_IP=127.0.0.1"
-Environment="DWC_GPS_TOPIC=/gps/fix"
-Environment="DWC_GPS_STALE_SEC=10"
-Environment="DWC_USE_SYSTEM_PROXY=0"
 ExecStart=/bin/bash -c 'source ${ROS_SETUP} && source ${WHEELTEC_SETUP} 2>/dev/null; exec python3 ${WORK_DIR}/iot_client.py --config ${WORK_DIR}/iot_client.conf'
 Restart=always
 RestartSec=5

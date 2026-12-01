@@ -12,13 +12,21 @@ export default function RobotDirectionPad({
   className = '',
 }) {
   return (
-    <div className={`cockpit-direction-grid ${className}`.trim()}>
+    <div className={`cockpit-direction-grid ${className}`.trim()} role="group" aria-label="阿克曼三乘三方向盘">
       {ROBOT_DIRECTIONS.map(direction => direction.key === 'stop' ? (
         <button
           key={direction.key}
           type="button"
           className="stop"
-          onClick={onEmergencyStop}
+          onPointerDown={event => {
+            event.preventDefault()
+            event.stopPropagation()
+            onEmergencyStop()
+          }}
+          onClick={event => {
+            event.preventDefault()
+            onEmergencyStop()
+          }}
           disabled={stopDisabled}
           title={direction.label}
         >
@@ -29,10 +37,14 @@ export default function RobotDirectionPad({
           key={direction.key}
           type="button"
           className={activeDirection === direction.key ? 'active' : ''}
-          onPointerDown={() => onStart(direction.key)}
+          onPointerDown={event => {
+            event.preventDefault()
+            onStart(direction.key)
+          }}
           onPointerUp={onStop}
           onPointerCancel={onStop}
           onPointerLeave={onStop}
+          onContextMenu={event => event.preventDefault()}
           disabled={movementDisabled}
           title={direction.label}
         >

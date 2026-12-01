@@ -21,6 +21,7 @@ export const ROBOT_DIRECTION_KEY_MAP = {
 }
 
 export function getRobotDirectionValues(direction, maxLinear, maxAngular) {
+  // Ackermann: linear = 前进/后退, angular = 左/右转向. Never a lateral axis.
   switch (direction) {
     case 'forward': return { linear: maxLinear, angular: 0 }
     case 'backward': return { linear: -maxLinear, angular: 0 }
@@ -33,3 +34,10 @@ export function getRobotDirectionValues(direction, maxLinear, maxAngular) {
     default: return { linear: 0, angular: 0 }
   }
 }
+
+// Same ratios DeviceControl already allows (default 0.1, slider max 1.0). High stays below 100%.
+export const MANUAL_SPEED_GEARS = [
+  { id: 'low', label: '低速', ratio: 0.1 },
+  { id: 'mid', label: '中速', ratio: 0.25 },
+  { id: 'high', label: '高速', ratio: 0.4 },
+]
