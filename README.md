@@ -398,3 +398,4 @@ ROS /cmd_vel Publisher 已就绪
 - `DevicesWebControl-camera.service` 是否正在运行。
 - 车端本地 `http://127.0.0.1:8080/?action=stream&view=color` 是否能提供视频流。
 - 非 ROS 小车的 USB 摄像头流地址通常是 `http://127.0.0.1:8080/?action=stream`。
+修改代码进行测试
